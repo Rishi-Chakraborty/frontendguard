@@ -1,0 +1,14 @@
+{
+  "name": "frontendguard",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev:frontend": "npm run dev --workspace @frontendguard/frontend",
+    "dev:backend": "npm run dev --workspace @frontendguard/backend",
+    "build": "npm run build --workspace @frontendguard/frontend && npm run build --workspace @frontendguard/backend"
+  }
+}
