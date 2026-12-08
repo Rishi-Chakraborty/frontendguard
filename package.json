@@ -4,11 +4,13 @@
   "private": true,
   "workspaces": [
     "frontend",
-    "backend"
+    "analysis-engine"
   ],
   "scripts": {
     "dev:frontend": "npm run dev --workspace @frontendguard/frontend",
-    "dev:backend": "npm run dev --workspace @frontendguard/backend",
-    "build": "npm run build --workspace @frontendguard/frontend && npm run build --workspace @frontendguard/backend"
+    "dev:analysis": "npm run dev --workspace @frontendguard/analysis-engine",
+    "build:frontend": "npm run build --workspace @frontendguard/frontend",
+    "build:analysis": "npm run build --workspace @frontendguard/analysis-engine",
+    "test:analysis": "npm run test --workspace @frontendguard/analysis-engine"
   }
 }

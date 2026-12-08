@@ -1,47 +1,36 @@
 # Roadmap
 
-The project will be developed incrementally. Each phase should deliver a usable
-foundation before the next layer is introduced.
+Development is organized into four incremental phases. The repository is
+currently establishing the foundations for Phase 1; planned capabilities
+below are not claims about existing functionality.
 
-## Phase 1: Basic working MVP
+## Phase 1 – Foundation and MVP
 
-- Establish the React, TypeScript, Vite, Tailwind CSS, and Express application
-  foundations.
-- Build a simple user flow for submitting or selecting frontend code for
-  analysis.
-- Add a small, deterministic set of rule-based checks and return findings in a
-  clear, structured response.
-- Validate the end-to-end frontend-to-backend analysis flow.
+- Build the dashboard and basic project management interface.
+- Establish the Spring Boot core API and Node.js analysis service.
+- Support project submission to the API.
+- Add an initial set of deterministic, rule-based frontend checks.
+- Return and display basic scan results and findings.
 
-## Phase 2: Modular analysis and reporting
+## Phase 2 – Engineering improvements
 
-- Separate analysis rules, orchestration, and transport concerns into clear
-  modules.
-- Improve detection using additional rules and TypeScript/AST-based inspection
-  where it offers a clear benefit.
-- Add PostgreSQL for appropriate persistent project and analysis data.
-- Introduce structured reports with consistent severity, source locations, and
-  explanations.
+- Add PostgreSQL persistence for users, projects, scans, findings, reports, and
+  scan configuration as the data model becomes clear.
+- Modularize the analysis engine and improve detection and reporting.
+- Introduce Redis when scan-job coordination or caching requires it.
+- Move longer-running scans to asynchronous processing with clear lifecycle
+  states.
 
-## Phase 3: Contextual AI assistance
+## Phase 3 – AI capabilities
 
-- Add AI-powered contextual analysis behind explicit, well-defined interfaces.
-- Provide intelligent fix suggestions that developers can review before
-  applying.
-- Evaluate output quality, safety, and consistency against representative
-  frontend examples.
-- Keep deterministic checks useful and available independently of AI services.
+- Add contextual AI-powered analysis.
+- Improve bug explanations with project and source context.
+- Offer intelligent fix suggestions for developer review.
+- Expand detection while evaluating quality, safety, and consistency.
 
-## Phase 4: Production readiness
+## Phase 4 – Production readiness
 
-- Add authentication and appropriate project and data access controls.
-- Integrate with GitHub workflows for repository analysis and reporting.
-- Establish automated unit, integration, and end-to-end testing.
-- Add CI/CD, deployment, monitoring, and operational documentation.
-- Review security, privacy, performance, and reliability before public release.
-
-## Current scope
-
-The repository is at the initialization stage. Only development scaffolding is
-in scope now; analysis rules, database integration, AI, authentication, and
-GitHub integration are future work.
+- Add authentication and authorization.
+- Integrate with GitHub.
+- Establish CI/CD, security controls, comprehensive testing, and deployment.
+- Improve performance, monitoring, reliability, and scalability.

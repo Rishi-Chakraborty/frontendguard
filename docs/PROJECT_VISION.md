@@ -1,46 +1,47 @@
 # Project Vision
 
-## The problem
+## Purpose
 
-Frontend projects can accumulate functional bugs, fragile patterns,
-accessibility barriers, security weaknesses, and avoidable performance costs.
-These issues are especially easy to miss in rapidly assembled or AI-generated
-code, where a page can appear complete while important behaviors and edge cases
-remain unchecked. Existing tools often report isolated classes of problems
-without giving developers a clear, actionable picture of the frontend as a
-whole.
+FrontendGuard helps frontend teams find problems that can be hard to catch
+through visual review alone: functional bugs, fragile patterns, accessibility
+barriers, frontend security risks, and avoidable performance costs. Rapidly
+assembled and AI-generated interfaces can look complete while their edge cases
+and implementation quality still need attention.
 
-FrontendGuard aims to make frontend quality problems easier to find, understand,
-and prioritize before they reach users.
+The goal is to make frontend quality feedback understandable, actionable, and
+available early in development.
 
 ## Target users
 
-- Frontend developers who want fast, practical feedback during development
-- Small teams that need repeatable quality checks without a large review
-  process
-- Developers learning frontend engineering or working with AI-generated code
-- Teams that want to improve accessibility, reliability, security, and
-  performance together
+- Frontend developers who want practical feedback while building
+- Small product teams that need repeatable quality checks
+- Developers learning frontend engineering
+- Teams adopting AI-generated code who want additional review of its behavior
+  and quality
 
-## Core capabilities
+## Long-term capabilities
 
-Over time, FrontendGuard is intended to:
+FrontendGuard is intended to:
 
-- Detect functional bugs, code smells, and common frontend anti-patterns
-- Identify accessibility issues and frontend security risks
-- Flag performance problems and inefficient implementation patterns
-- Explain findings with useful context, severity, and remediation guidance
-- Analyze code using deterministic rules and syntax-aware techniques
-- Add AI-assisted contextual analysis and fix suggestions in later phases
+- Detect functional defects, code smells, and common frontend anti-patterns
+- Identify accessibility issues, security risks, and performance problems
+- Explain findings with useful context, severity, and source locations
+- Provide structured scan reports and actionable remediation guidance
+- Combine transparent rule-based checks with syntax-aware TypeScript/AST
+  analysis
+- Offer AI-assisted contextual explanations and fix suggestions, subject to
+  developer review
+- Fit into local development and repository review workflows
 
-## Long-term vision
+## Product principles
 
-FrontendGuard will grow from a focused, rule-based MVP into a dependable
-frontend quality platform. The long-term product should combine transparent
-static checks with contextual AI assistance, provide clear reports developers
-can act on, and fit into everyday local and GitHub-based workflows. Human
-judgment remains central: findings and suggested fixes should be understandable
-and reviewable rather than opaque.
+- Prefer useful, explainable findings over opaque scores.
+- Keep deterministic analysis valuable even when AI services are unavailable.
+- Make suggested changes reviewable and never apply them without developer
+  intent.
+- Protect source code and project data through clear, explicit service
+  boundaries.
 
-The current repository is an initialization scaffold only. Product analysis,
-AI integrations, persistence, and external integrations are not implemented.
+The current implementation establishes the frontend, Java API, and independent
+Node.js analysis-engine foundations. It does not yet analyze projects or
+persist scans.

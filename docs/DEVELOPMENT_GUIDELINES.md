@@ -1,53 +1,74 @@
 # Development Guidelines
 
-## Coding conventions
+## General conventions
 
-- Use clear, descriptive names and keep modules focused on one responsibility.
-- Prefer straightforward, readable implementations over premature abstraction.
-- Match the formatting and established patterns of the surrounding code.
-- Avoid adding dependencies unless they solve a concrete project need.
+- Prefer small, focused changes and straightforward implementations.
+- Follow the conventions and formatting of the code being changed.
+- Keep service-specific code in its owning application; introduce shared
+  packages only when a real reuse need exists.
+- Do not add infrastructure or dependencies ahead of a concrete requirement.
 
-## TypeScript
+## Java and Spring Boot
 
-- Keep strict type checking enabled in both workspaces.
-- Prefer explicit domain types and safe narrowing over `any` and unsafe casts.
-- Validate untrusted input at application boundaries; TypeScript types do not
-  validate runtime data.
-- Keep frontend and backend types close to their ownership until sharing them
-  has a clear benefit.
+- Use Java 21 and keep the Maven compiler release aligned with the project
+  requirement.
+- Use standard Java naming: `UpperCamelCase` for types and `lowerCamelCase`
+  for methods and fields.
+- Keep HTTP concerns in controllers, application logic in services, and
+  persistence behind repositories when those layers are introduced.
+- Use constructor injection and immutable DTOs where practical.
+- Validate external request data at API boundaries and return consistent,
+  documented error responses.
+- Keep Spring configuration explicit and environment-driven; never commit
+  secrets.
 
-## Git workflow
+## TypeScript and React
 
-- Create a focused feature branch from the current integration branch for each
-  change; do not commit directly to a shared branch.
-- Use concise, imperative commit messages that describe the change.
-- Keep pull requests small enough to review, and explain behavior changes and
-  relevant validation.
-- Do not commit credentials, local environment files, build output, or
-  dependencies.
+- Keep TypeScript strict mode enabled; prefer precise types and safe narrowing
+  over `any` and unsafe casts.
+- Use `PascalCase` for React components and types and `camelCase` for values
+  and functions.
+- Keep React components focused, use semantic HTML, and separate API access
+  from presentation as the frontend grows.
+- Keep analysis-engine modules independent of the React application and Java
+  implementation details.
 
-## Folder organization
+## API conventions
 
-- `frontend/` contains the browser application and its Vite configuration.
-- `backend/` contains the Express application and server-side code.
-- `docs/` contains product direction, planning, and contributor guidance.
-- `.github/workflows/` is reserved for future repository automation.
-- Keep concerns in their owning workspace; introduce shared packages only when
-  repeated needs justify them.
+- Use JSON for request and response bodies.
+- Use `/api` as the Java API base path; future versioned business endpoints
+  should use `/api/v1`.
+- Preserve `/api/health` for the Java API and `/health` for the analysis
+  engine.
+- Use standard HTTP methods and status codes, validate inputs, and keep error
+  response shapes consistent.
+- Configure service addresses and ports through environment variables; do not
+  hard-code deployment-specific values.
 
 ## Testing expectations
 
-- Add focused tests for new behavior and for bugs being fixed.
-- Cover important success cases, edge cases, and invalid input at boundaries.
-- Run the relevant workspace checks before requesting review; run the full
-  build when changes cross workspace boundaries.
-- The initial scaffold does not add a test framework. Select one when the first
-  behavior that needs automated tests is introduced.
+- Add focused tests for new behavior and regressions.
+- Test API status codes and response contracts, including relevant boundary
+  cases.
+- Keep tests deterministic and avoid relying on fixed local ports.
+- Run the relevant workspace build and test commands before review. For
+  cross-service changes, validate each affected service.
+
+## Git workflow
+
+- Branch from the intended integration branch and use focused feature branches.
+- Do not commit directly to shared branches.
+- Use concise imperative commit subjects, for example
+  `Add analysis health endpoint`.
+- Keep changes reviewable and describe behavior, configuration, and validation
+  in the pull request.
+- Never commit credentials, local environment files, dependencies, or build
+  output.
 
 ## Documentation
 
-- Update the relevant documentation when setup, behavior, or contributor
-  workflows change.
-- Document commands and configuration where contributors need them.
-- Keep roadmap items directional; do not document future capabilities as if
-  they already exist.
+- Update setup instructions when commands, prerequisites, ports, or service
+  boundaries change.
+- Distinguish implemented behavior from future plans.
+- Document API contracts and environment configuration at the point contributors
+  need them.
