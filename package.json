@@ -10,6 +10,7 @@
     "dev:frontend": "npm run dev --workspace @frontendguard/frontend",
     "dev:analysis": "npm run dev --workspace @frontendguard/analysis-engine",
     "build:frontend": "npm run build --workspace @frontendguard/frontend",
+    "test:frontend": "npm run test --workspace @frontendguard/frontend",
     "build:analysis": "npm run build --workspace @frontendguard/analysis-engine",
     "test:analysis": "npm run test --workspace @frontendguard/analysis-engine"
   }

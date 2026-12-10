@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
+import { FindingList } from "./FindingList";
 import { Icon } from "./Icon";
+import { AnalysisStatusNotice } from "./AnalysisStatusNotice";
 import type { ScanRecord } from "../types";
 
 interface ScanDetailsDialogProps {
@@ -62,7 +64,9 @@ export function ScanDetailsDialog({ scan, onClose }: ScanDetailsDialogProps) {
         role="dialog"
       >
         <div className="dialog-topline">
-          <span className="dialog-eyebrow">Sample scan details</span>
+          <span className="dialog-eyebrow">
+            {scan.result ? "Scan details" : "Sample scan details"}
+          </span>
           <button
             aria-label="Close scan details"
             className="icon-button"
@@ -97,10 +101,28 @@ export function ScanDetailsDialog({ scan, onClose }: ScanDetailsDialogProps) {
           </div>
         </div>
 
-        <div className="sample-note">
-          <Icon name="info" size={16} />
-          This is temporary sample content for the UI preview, not a real scan.
-        </div>
+        {scan.result ? (
+          <>
+            <div className="dialog-scan-id">
+              <span>Scan ID</span>
+              <code>{scan.result.scanId}</code>
+            </div>
+            <div className="dialog-severity-counts" aria-label="Severity breakdown">
+              {(["critical", "high", "medium", "low"] as const).map((severity) => (
+                <span className={`severity-badge severity-${severity}`} key={severity}>
+                  {scan.result?.summary.severityCounts[severity]} {severity}
+                </span>
+              ))}
+            </div>
+            <AnalysisStatusNotice result={scan.result} />
+            <FindingList findings={scan.result.findings} />
+          </>
+        ) : (
+          <div className="sample-note">
+            <Icon name="info" size={16} />
+            This is temporary sample content for the UI preview, not a real scan.
+          </div>
+        )}
       </section>
     </div>
   );

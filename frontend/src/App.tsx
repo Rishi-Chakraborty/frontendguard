@@ -6,11 +6,13 @@ import { OverviewPage } from "./pages/OverviewPage";
 import { NewScanPage } from "./pages/NewScanPage";
 import { ScanHistoryPage } from "./pages/ScanHistoryPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import type { ScanSourceFile } from "./api/scans";
 import {
   DEFAULT_CATEGORY_SELECTION,
   type NavigationPage,
   type ScanCategoryId,
   type ScanRecord,
+  type ScanResult,
 } from "./types";
 
 const pageLabels: Record<NavigationPage, string> = {
@@ -24,6 +26,7 @@ function App() {
   const [activePage, setActivePage] = useState<NavigationPage>("overview");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [selectedScan, setSelectedScan] = useState<ScanRecord | null>(null);
+  const [scans, setScans] = useState<ScanRecord[]>([]);
   const [defaultCategories, setDefaultCategories] = useState(
     DEFAULT_CATEGORY_SELECTION,
   );
@@ -51,6 +54,33 @@ function App() {
       ...current,
       [preference]: !current[preference],
     }));
+  }
+
+  function recordScan(result: ScanResult, files: ScanSourceFile[]) {
+    const firstPath = files[0]?.path ?? "Source code";
+    const criticalIssues = result.summary.severityCounts.critical;
+    const scan: ScanRecord = {
+      id: result.scanId,
+      projectName:
+        files.length === 1 ? firstPath : `${firstPath} + ${files.length - 1} more`,
+      repository: `${files.length} source ${files.length === 1 ? "file" : "files"}${
+        result.analysisStatus === "truncated" ? " · Partial analysis" : ""
+      }`,
+      scannedAt: new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date()),
+      status: "Completed",
+      totalIssues: result.summary.totalIssues,
+      criticalIssues,
+      summary:
+        result.analysisStatus === "truncated"
+          ? `Partial analysis returned ${result.summary.totalIssues} finding${result.summary.totalIssues === 1 ? "" : "s"}; additional findings may exist.`
+          : `${result.summary.totalIssues} finding${result.summary.totalIssues === 1 ? "" : "s"} returned by static analysis.`,
+      result,
+    };
+
+    setScans((current) => [scan, ...current]);
   }
 
   return (
@@ -87,7 +117,7 @@ function App() {
           <div className="topbar-actions">
             <span className="connection-badge">
               <span aria-hidden="true" className="status-dot" />
-              API not connected
+              Session-only history
             </span>
             <div
               aria-label="Personal workspace"
@@ -102,17 +132,23 @@ function App() {
         <main className="page-content" id="main-content">
           {activePage === "overview" && (
             <OverviewPage
+              onSelectScan={setSelectedScan}
               onNavigate={navigateTo}
               onPreviewHistory={() => navigateTo("history")}
+              scans={scans}
             />
           )}
           {activePage === "newScan" && (
-            <NewScanPage defaultCategories={defaultCategories} />
+            <NewScanPage
+              defaultCategories={defaultCategories}
+              onScanComplete={recordScan}
+            />
           )}
           {activePage === "history" && (
             <ScanHistoryPage
               onNavigate={navigateTo}
               onSelectScan={setSelectedScan}
+              scans={scans}
             />
           )}
           {activePage === "settings" && (

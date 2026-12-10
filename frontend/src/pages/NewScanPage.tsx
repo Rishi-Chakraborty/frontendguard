@@ -1,13 +1,20 @@
 import { useState, type ChangeEvent, type FormEvent } from "react";
+import { createScan, ScanApiError, type ScanSourceFile } from "../api/scans";
 import { Icon } from "../components/Icon";
+import { ScanResultsPanel } from "../components/ScanResultsPanel";
+import {
+  allowedSourceExtensions,
+  scanLimits,
+  validateScanSubmission,
+  validateUploadCandidate,
+} from "../scanValidation";
 import {
   scanCategories,
   type ScanCategoryId,
+  type ScanResult,
 } from "../types";
 import type { IconName } from "../components/Icon";
 
-const allowedExtensions = [".js", ".jsx", ".ts", ".tsx", ".html", ".css", ".vue", ".svelte"];
-const maximumFileSize = 1024 * 1024;
 const categoryIcons: Record<ScanCategoryId, IconName> = {
   functional: "bug",
   quality: "code",
@@ -16,63 +23,49 @@ const categoryIcons: Record<ScanCategoryId, IconName> = {
   performance: "gauge",
 };
 
-type SourceMethod = "github" | "source";
-
-function getGithubUrlError(value: string) {
-  try {
-    const url = new URL(value);
-    const [owner, repository] = url.pathname
-      .split("/")
-      .filter(Boolean);
-
-    if (url.protocol !== "https:" || url.hostname.toLowerCase() !== "github.com") {
-      return "Use an https://github.com/owner/repository URL.";
-    }
-
-    if (!owner || !repository || repository === ".git") {
-      return "Include both the GitHub owner and repository name.";
-    }
-
-    return null;
-  } catch {
-    return "Enter a valid GitHub repository URL.";
-  }
-}
+type SourceMethod = "upload" | "paste";
+type SubmissionStatus = "idle" | "reading" | "analyzing";
 
 interface NewScanPageProps {
   defaultCategories: Record<ScanCategoryId, boolean>;
+  onScanComplete: (result: ScanResult, files: ScanSourceFile[]) => void;
 }
 
-export function NewScanPage({ defaultCategories }: NewScanPageProps) {
-  const [sourceMethod, setSourceMethod] = useState<SourceMethod>("github");
-  const [repositoryUrl, setRepositoryUrl] = useState("");
+export function NewScanPage({
+  defaultCategories,
+  onScanComplete,
+}: NewScanPageProps) {
+  const [sourceMethod, setSourceMethod] = useState<SourceMethod>("upload");
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [sourceCode, setSourceCode] = useState("");
-  const [sourceFileName, setSourceFileName] = useState("");
+  const [sourcePath, setSourcePath] = useState("src/PastedSource.tsx");
   const [selectedCategories, setSelectedCategories] = useState(defaultCategories);
-  const [urlError, setUrlError] = useState<string | null>(null);
-  const [sourceError, setSourceError] = useState<string | null>(null);
   const [categoryError, setCategoryError] = useState<string | null>(null);
-  const [fileError, setFileError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [isReadingFile, setIsReadingFile] = useState(false);
+  const [inputError, setInputError] = useState<string | null>(null);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
+  const [submissionStatus, setSubmissionStatus] =
+    useState<SubmissionStatus>("idle");
+  const [result, setResult] = useState<ScanResult | null>(null);
 
-  const selectedCount = scanCategories.filter(
+  const supportedCategories = scanCategories.filter((category) => category.supported);
+  const selectedCount = supportedCategories.filter(
     (category) => selectedCategories[category.id],
   ).length;
-  const hasInput = sourceMethod === "github"
-    ? repositoryUrl.trim().length > 0
-    : sourceCode.trim().length > 0;
-  const canPrepare = selectedCount > 0 && hasInput && !isReadingFile;
+  const isBusy = submissionStatus !== "idle";
+
+  function clearPreviousResult() {
+    setResult(null);
+    setSubmissionError(null);
+  }
 
   function changeSourceMethod(method: SourceMethod) {
     setSourceMethod(method);
-    setNotice(null);
-    setUrlError(null);
-    setSourceError(null);
-    setFileError(null);
+    setInputError(null);
+    clearPreviousResult();
   }
 
   function toggleCategory(category: ScanCategoryId) {
+    if (!scanCategories.find((item) => item.id === category)?.supported) return;
     const nextCount = selectedCount + (selectedCategories[category] ? -1 : 1);
     setSelectedCategories((current) => ({
       ...current,
@@ -81,70 +74,127 @@ export function NewScanPage({ defaultCategories }: NewScanPageProps) {
     setCategoryError(
       nextCount === 0 ? "Select at least one scan category." : null,
     );
-    setNotice(null);
+    clearPreviousResult();
   }
 
-  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
-    if (!file) return;
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const incomingFiles = Array.from(input.files ?? []);
+    input.value = "";
+    if (incomingFiles.length === 0) return;
 
-    setFileError(null);
-    setSourceError(null);
-    setNotice(null);
+    setInputError(null);
+    clearPreviousResult();
+    const nextFiles = [...selectedFiles];
+    const errors: string[] = [];
 
-    const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
-    if (!allowedExtensions.includes(extension)) {
-      setFileError(`Choose a frontend source file (${allowedExtensions.join(", ")}).`);
-      event.currentTarget.value = "";
-      return;
+    for (const file of incomingFiles) {
+      const path = file.webkitRelativePath || file.name;
+      const error = validateUploadCandidate(
+        { name: file.name, path, size: file.size },
+        nextFiles.map((existing) => ({
+          path: existing.webkitRelativePath || existing.name,
+          size: existing.size,
+        })),
+      );
+      if (error) {
+        errors.push(error);
+        continue;
+      }
+      nextFiles.push(file);
     }
 
-    if (file.size > maximumFileSize) {
-      setFileError("Files must be 1 MB or smaller. You can paste a smaller excerpt instead.");
-      event.currentTarget.value = "";
-      return;
-    }
-
-    setIsReadingFile(true);
-    try {
-      const contents = await file.text();
-      setSourceCode(contents);
-      setSourceFileName(file.name);
-    } catch {
-      setFileError("The selected file could not be read. Try another file or paste the code.");
-      setSourceFileName("");
-    } finally {
-      setIsReadingFile(false);
+    setSelectedFiles(nextFiles);
+    if (errors.length > 0) {
+      setInputError(errors.join(" "));
     }
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function removeFile(path: string) {
+    setSelectedFiles((current) =>
+      current.filter((file) => (file.webkitRelativePath || file.name) !== path),
+    );
+    setInputError(null);
+    clearPreviousResult();
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setNotice(null);
+    setSubmissionError(null);
+    setInputError(null);
+    setCategoryError(null);
+    setResult(null);
 
     if (selectedCount === 0) {
       setCategoryError("Select at least one scan category.");
       return;
     }
 
-    if (sourceMethod === "github") {
-      const error = getGithubUrlError(repositoryUrl.trim());
-      if (error) {
-        setUrlError(error);
+    let files: ScanSourceFile[];
+    setSubmissionStatus("reading");
+    try {
+      if (sourceMethod === "upload") {
+        if (selectedFiles.length === 0) {
+          setInputError("Choose at least one source file to scan.");
+          return;
+        }
+
+        files = await Promise.all(
+          selectedFiles.map(async (file) => ({
+            path: file.webkitRelativePath || file.name,
+            content: await file.text(),
+          })),
+        );
+      } else {
+        files = [{ path: sourcePath.trim(), content: sourceCode }];
+      }
+
+      const categories = supportedCategories
+        .filter((category) => selectedCategories[category.id])
+        .map((category) => category.id);
+      const validationError = validateScanSubmission(files, categories);
+      if (validationError) {
+        setInputError(validationError);
         return;
       }
-      setUrlError(null);
-    } else if (!sourceCode.trim()) {
-      setSourceError("Add or upload source code before continuing.");
+    } catch (error) {
+      setSubmissionError(
+        error instanceof Error
+          ? `Could not read the selected source: ${error.message}`
+          : "Could not read the selected source.",
+      );
       return;
+    } finally {
+      setSubmissionStatus("idle");
     }
 
-    setNotice(
-      sourceMethod === "github"
-        ? "The API is not connected yet. No repository was fetched and no scan was started."
-        : "The API is not connected yet. Your code stays in this browser; nothing was uploaded or scanned.",
-    );
+    setSubmissionStatus("analyzing");
+    try {
+      const scanResult = await createScan({
+        files,
+        categories: supportedCategories
+          .filter((category) => selectedCategories[category.id])
+          .map((category) => category.id),
+      });
+      setResult(scanResult);
+      onScanComplete(scanResult, files);
+    } catch (error) {
+      setSubmissionError(
+        error instanceof ScanApiError
+          ? error.message
+          : "The scan could not be completed. Please try again.",
+      );
+    } finally {
+      setSubmissionStatus("idle");
+    }
   }
+
+  const statusLabel =
+    submissionStatus === "reading"
+      ? "Reading source files…"
+      : submissionStatus === "analyzing"
+        ? "Analyzing source…"
+        : "Run scan";
 
   return (
     <div className="page-stack">
@@ -152,20 +202,21 @@ export function NewScanPage({ defaultCategories }: NewScanPageProps) {
         <div>
           <div className="eyebrow">
             <span className="eyebrow-line" />
-            ANALYSIS SETUP
+            STATIC ANALYSIS
           </div>
           <h1 className="page-title">New scan</h1>
           <p className="page-description">
-            Choose a source and the areas you want FrontendGuard to review.
+            Send source files to the FrontendGuard API for a focused static
+            analysis.
           </p>
         </div>
         <span className="draft-badge">
           <Icon name="sparkle" size={14} />
-          UI preview
+          Synchronous scan
         </span>
       </section>
 
-      <form className="scan-form" onSubmit={handleSubmit} noValidate>
+      <form className="scan-form" onSubmit={(event) => void handleSubmit(event)} noValidate>
         <section aria-labelledby="source-title" className="panel form-panel">
           <div className="form-section-heading">
             <span className="step-number">01</span>
@@ -174,138 +225,157 @@ export function NewScanPage({ defaultCategories }: NewScanPageProps) {
                 Choose your source
               </h2>
               <p className="panel-subtitle">
-                Start from a public repository or share a small code sample.
+                Upload JavaScript or TypeScript files, or paste a source excerpt.
               </p>
             </div>
           </div>
 
           <div aria-label="Source method" className="source-tabs" role="tablist">
             <button
-              aria-selected={sourceMethod === "github"}
-              aria-controls="source-panel-github"
-              className={`source-tab${sourceMethod === "github" ? " is-selected" : ""}`}
-              id="source-tab-github"
-              onClick={() => changeSourceMethod("github")}
+              aria-selected={sourceMethod === "upload"}
+              aria-controls="source-panel-upload"
+              className={`source-tab${sourceMethod === "upload" ? " is-selected" : ""}`}
+              id="source-tab-upload"
+              onClick={() => changeSourceMethod("upload")}
               role="tab"
               type="button"
             >
-              <Icon name="github" size={18} />
-              GitHub repository
+              <Icon name="upload" size={17} />
+              Upload files
             </button>
             <button
-              aria-selected={sourceMethod === "source"}
-              aria-controls="source-panel-code"
-              className={`source-tab${sourceMethod === "source" ? " is-selected" : ""}`}
-              id="source-tab-code"
-              onClick={() => changeSourceMethod("source")}
+              aria-selected={sourceMethod === "paste"}
+              aria-controls="source-panel-paste"
+              className={`source-tab${sourceMethod === "paste" ? " is-selected" : ""}`}
+              id="source-tab-paste"
+              onClick={() => changeSourceMethod("paste")}
               role="tab"
               type="button"
             >
               <Icon name="code" size={18} />
-              Paste or upload code
+              Paste source
             </button>
           </div>
 
-          {sourceMethod === "github" ? (
+          {sourceMethod === "upload" ? (
             <div
-              aria-labelledby="source-tab-github"
+              aria-labelledby="source-tab-upload"
               className="field-group"
-              id="source-panel-github"
+              id="source-panel-upload"
               role="tabpanel"
             >
-              <label className="field-label" htmlFor="repository-url">
-                Repository URL
+              <span className="field-label">Source files</span>
+              <label
+                className={`file-dropzone${isBusy ? " is-disabled" : ""}`}
+                htmlFor="source-files"
+              >
+                <span className="file-drop-icon">
+                  <Icon name="upload" size={20} />
+                </span>
+                <span className="file-drop-copy">
+                  <strong>Choose source files</strong>
+                    <span>
+                      .js, .jsx, .ts, .tsx · Up to {scanLimits.maxFiles} files · 1 MiB each
+                    </span>
+                </span>
+                <span className="button button-secondary file-browse-button">
+                  Browse files
+                </span>
               </label>
-              <div className={`input-with-icon${urlError ? " has-error" : ""}`}>
-                <Icon name="github" size={18} />
-                <input
-                  aria-describedby={urlError ? "repository-error" : "repository-hint"}
-                  aria-invalid={Boolean(urlError)}
-                  autoComplete="url"
-                  id="repository-url"
-                  onBlur={() => {
-                    if (repositoryUrl.trim()) {
-                      setUrlError(getGithubUrlError(repositoryUrl.trim()));
-                    }
-                  }}
-                  onChange={(event) => {
-                    setRepositoryUrl(event.target.value);
-                    setUrlError(null);
-                    setNotice(null);
-                  }}
-                  placeholder="https://github.com/owner/repository"
-                  type="url"
-                  value={repositoryUrl}
-                />
-              </div>
-              {urlError ? (
-                <p className="field-error" id="repository-error">
-                  {urlError}
-                </p>
-              ) : (
-                <p className="field-hint" id="repository-hint">
-                  Enter a repository URL. Repository access is not connected in this preview.
-                </p>
+              <input
+                accept={allowedSourceExtensions.join(",")}
+                className="visually-hidden"
+                disabled={isBusy}
+                id="source-files"
+                multiple
+                onChange={handleFileChange}
+                type="file"
+              />
+              {selectedFiles.length > 0 && (
+                <ul aria-label="Selected source files" className="selected-file-list">
+                  {selectedFiles.map((file) => {
+                    const path = file.webkitRelativePath || file.name;
+                    return (
+                      <li className="selected-file" key={path}>
+                        <Icon name="file" size={15} />
+                        <span className="selected-file-path">{path}</span>
+                        <span className="selected-file-size">
+                          {(file.size / 1024).toFixed(1)} KB
+                        </span>
+                        <button
+                          aria-label={`Remove ${path}`}
+                          className="icon-button remove-file-button"
+                          disabled={isBusy}
+                          onClick={() => removeFile(path)}
+                          type="button"
+                        >
+                          <Icon name="close" size={15} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
             </div>
           ) : (
             <div
-              aria-labelledby="source-tab-code"
+              aria-labelledby="source-tab-paste"
               className="field-group"
-              id="source-panel-code"
+              id="source-panel-paste"
               role="tabpanel"
             >
               <div className="code-input-heading">
-                <label className="field-label" htmlFor="source-code">
-                  Source code
+                <label className="field-label" htmlFor="source-path">
+                  File path
                 </label>
-                <span className="code-input-language">JS · TS · HTML · CSS</span>
+                <span className="code-input-language">JS · JSX · TS · TSX</span>
               </div>
+              <input
+                className="path-input"
+                disabled={isBusy}
+                id="source-path"
+                onChange={(event) => {
+                  setSourcePath(event.target.value);
+                  setInputError(null);
+                  clearPreviousResult();
+                }}
+                value={sourcePath}
+              />
+              <label className="field-label" htmlFor="source-code">
+                Source code
+              </label>
               <textarea
-                aria-describedby={sourceError ? "source-error" : "source-hint"}
-                aria-invalid={Boolean(sourceError)}
+                aria-describedby={inputError ? "source-error" : "source-hint"}
+                aria-invalid={Boolean(inputError)}
                 className="code-textarea"
+                disabled={isBusy}
                 id="source-code"
                 onChange={(event) => {
                   setSourceCode(event.target.value);
-                  setSourceError(null);
-                  setNotice(null);
+                  setInputError(null);
+                  clearPreviousResult();
                 }}
-                onBlur={() => {
-                  if (!sourceCode.trim()) {
-                    setSourceError("Add or upload source code before continuing.");
-                  }
-                }}
-                placeholder={"// Paste a component or a small source file\nfunction Example() {\n  return <main>Hello, FrontendGuard</main>;\n}"}
+                placeholder={"function Example() {\n  return <main>Hello, FrontendGuard</main>;\n}"}
                 spellCheck={false}
                 value={sourceCode}
               />
               <div className="source-input-footer">
                 <span
-                  className={sourceError ? "field-error" : "field-hint"}
-                  id={sourceError ? "source-error" : "source-hint"}
+                  className={inputError ? "field-error" : "field-hint"}
+                  id={inputError ? "source-error" : "source-hint"}
                 >
-                  {sourceError ?? "Source stays in this browser; no code is uploaded."}
+                  {inputError ?? "Source code is sent to the configured API only when you run a scan."}
                 </span>
-                <span className="source-count">{sourceCode.length.toLocaleString()} chars</span>
-              </div>
-              {fileError && <p className="field-error">{fileError}</p>}
-              <div className="upload-row">
-                <label className={`upload-button${isReadingFile ? " is-disabled" : ""}`} htmlFor="source-file">
-                  <Icon name={isReadingFile ? "clock" : "upload"} size={16} />
-                  {isReadingFile ? "Reading file…" : sourceFileName || "Choose a source file"}
-                </label>
-                <input
-                  accept={allowedExtensions.join(",")}
-                  className="visually-hidden"
-                  disabled={isReadingFile}
-                  id="source-file"
-                  onChange={(event) => void handleFileChange(event)}
-                  type="file"
-                />
-                <span className="upload-limit">1 MB max · One file</span>
+                <span className="source-count">
+                  {sourceCode.length.toLocaleString()} chars
+                </span>
               </div>
             </div>
+          )}
+          {inputError && sourceMethod === "upload" && (
+            <p className="field-error form-input-error" role="alert">
+              {inputError}
+            </p>
           )}
         </section>
 
@@ -321,7 +391,7 @@ export function NewScanPage({ defaultCategories }: NewScanPageProps) {
               </p>
             </div>
             <span className="selection-count">
-              {selectedCount} of {scanCategories.length} selected
+              {selectedCount} of {supportedCategories.length} available selected
             </span>
           </div>
 
@@ -333,6 +403,7 @@ export function NewScanPage({ defaultCategories }: NewScanPageProps) {
               >
                 <input
                   checked={selectedCategories[category.id]}
+                  disabled={isBusy || !category.supported}
                   onChange={() => toggleCategory(category.id)}
                   type="checkbox"
                 />
@@ -343,38 +414,54 @@ export function NewScanPage({ defaultCategories }: NewScanPageProps) {
                   <strong>{category.label}</strong>
                   <span>{category.description}</span>
                 </span>
+                {!category.supported && (
+                  <span className="availability-chip">Coming soon</span>
+                )}
                 <span aria-hidden="true" className="category-check">
                   <Icon name="check" size={13} />
                 </span>
               </label>
             ))}
           </div>
-          {categoryError && <p className="field-error">{categoryError}</p>}
+          {categoryError && (
+            <p className="field-error form-input-error" role="alert">
+              {categoryError}
+            </p>
+          )}
         </section>
 
         <div className="scan-form-footer">
           <div className="privacy-note">
             <Icon name="lock" size={15} />
             <span>
-              No source is sent or analyzed until a backend is connected.
+              Source is analyzed by your API; submitted code is never executed.
             </span>
           </div>
           <button
             className="button button-primary submit-button"
-            disabled={!canPrepare}
+            disabled={
+              isBusy ||
+              selectedCount === 0 ||
+              (sourceMethod === "upload" && selectedFiles.length === 0) ||
+              (sourceMethod === "paste" && !sourceCode.trim())
+            }
             type="submit"
           >
-            {isReadingFile ? "Reading source file…" : "Prepare scan"}
-            {!isReadingFile && <Icon name="arrowUpRight" size={16} />}
+            {isBusy && <span aria-hidden="true" className="loading-spinner" />}
+            {statusLabel}
+            {!isBusy && <Icon name="arrowUpRight" size={16} />}
           </button>
         </div>
-        {notice && (
-          <div className="submission-notice" role="status">
+
+        {submissionError && (
+          <div className="submission-error" role="alert">
             <Icon name="info" size={17} />
-            <span>{notice}</span>
+            <span>{submissionError}</span>
           </div>
         )}
       </form>
+
+      {result && <ScanResultsPanel result={result} />}
     </div>
   );
 }
