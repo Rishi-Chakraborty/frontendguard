@@ -19,13 +19,17 @@ interface SettingsPageProps {
 function PreferenceSwitch({
   checked,
   description,
+  disabled = false,
   label,
   onChange,
+  comingSoon = false,
 }: {
   checked: boolean;
   description: string;
+  disabled?: boolean;
   label: string;
   onChange: () => void;
+  comingSoon?: boolean;
 }) {
   return (
     <label className="preference-row">
@@ -33,8 +37,9 @@ function PreferenceSwitch({
         <strong>{label}</strong>
         <span>{description}</span>
       </span>
+      {comingSoon && <span className="availability-chip">Coming soon</span>}
       <span className={`switch${checked ? " is-on" : ""}`}>
-        <input checked={checked} onChange={onChange} type="checkbox" />
+        <input checked={checked} disabled={disabled} onChange={onChange} type="checkbox" />
         <span aria-hidden="true" className="switch-track" />
       </span>
     </label>
@@ -86,9 +91,11 @@ export function SettingsPage({
               <PreferenceSwitch
                 checked={categories[category.id]}
                 description={category.description}
+                disabled={!category.supported}
                 key={category.id}
                 label={category.label}
                 onChange={() => onToggleCategory(category.id)}
+                comingSoon={!category.supported}
               />
             ))}
           </div>
@@ -136,29 +143,29 @@ export function SettingsPage({
               </span>
               <div>
                 <h2 id="connection-title" className="panel-title">
-                  Service connection
+                  Scan routing
                 </h2>
                 <p className="panel-subtitle">
-                  Analysis is not connected yet.
+                  The Java API forwards scans to the analysis engine.
                 </p>
               </div>
             </div>
             <div className="connection-row">
-              <span>Core API</span>
+              <span>Java core API</span>
               <span className="connection-state">
                 <span aria-hidden="true" className="status-dot" />
-                Not connected
+                On scan submission
               </span>
             </div>
             <div className="connection-row">
               <span>Analysis engine</span>
               <span className="connection-state">
                 <span aria-hidden="true" className="status-dot" />
-                Not connected
+                On scan submission
               </span>
             </div>
             <p className="settings-footnote">
-              This dashboard makes no backend requests in this phase.
+              Source is sent through the Java API only when you submit a scan.
             </p>
           </section>
         </div>

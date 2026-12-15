@@ -83,10 +83,10 @@ export function Sidebar({
           <div className="engine-card">
             <div className="engine-card-heading">
               <span className="engine-indicator" />
-              <span>Analysis engine</span>
+              <span>Static analysis</span>
             </div>
-            <p>The analysis API is not connected in this preview.</p>
-            <span className="engine-status">Not connected</span>
+            <p>Source is analyzed, never executed, by deterministic rules.</p>
+            <span className="engine-status">Java API → analysis engine</span>
           </div>
 
           <div className="sidebar-footer">
