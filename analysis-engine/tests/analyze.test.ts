@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
 import type { AddressInfo } from "node:net";
+import ts from "typescript";
 import { createApp } from "../src/app.js";
 import type { AnalysisLimits } from "../src/analysis/limits.js";
 import { readAnalysisLimits } from "../src/analysis/limits.js";
@@ -157,6 +158,255 @@ test("POST /analyze scans multiple files and filters by selected categories", as
     assert.deepEqual(result.findings.map((finding: { ruleId: string }) => finding.ruleId), [
       "img-alt",
     ]);
+  });
+});
+
+test("no-empty-catch reports empty, comment-only, and whitespace-only catch blocks", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/EmptyCatch.ts",
+        content: [
+          "try {",
+          "  performOperation();",
+          "} catch (error) {}",
+          "try { performOperation(); } catch (caught) {",
+          "  // Ignore error",
+          "}",
+          "try { performOperation(); } catch {",
+          "  // Nothing here",
+          "}",
+          "try { performOperation(); } catch (error) {",
+          "  ",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["quality"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: {
+        ruleId: string;
+        category: string;
+        severity: string;
+        line: number;
+      }) => ({
+        ruleId: finding.ruleId,
+        category: finding.category,
+        severity: finding.severity,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "no-empty-catch", category: "quality", severity: "low", line: 3 },
+        { ruleId: "no-empty-catch", category: "quality", severity: "low", line: 4 },
+        { ruleId: "no-empty-catch", category: "quality", severity: "low", line: 7 },
+        { ruleId: "no-empty-catch", category: "quality", severity: "low", line: 10 },
+      ],
+    );
+  });
+});
+
+test("no-empty-catch reports catch clauses across supported JavaScript and TypeScript extensions", async () => {
+  await withServer(async (baseUrl) => {
+    const extensions = [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"];
+    const response = await postAnalysis(baseUrl, {
+      files: extensions.map((extension) => ({
+        path: `src/EmptyCatch${extension}`,
+        content: "try { performOperation(); } catch { /* ignored */ }",
+      })),
+      categories: ["quality"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; filePath: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        filePath: finding.filePath,
+        line: finding.line,
+      })),
+      extensions.map((extension) => ({
+        ruleId: "no-empty-catch",
+        filePath: `src/EmptyCatch${extension}`,
+        line: 1,
+      })),
+    );
+  });
+});
+
+test("no-empty-catch ignores catch blocks containing executable statements", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/HandledCatch.ts",
+        content: [
+          "function recover() {",
+          "  try { performOperation(); } catch (error) { console.error(error); }",
+          "  try { performOperation(); } catch (error) { throw error; }",
+          "  try { performOperation(); } catch (error) { return fallback; }",
+          "  try { performOperation(); } catch (error) { const recovered = recoverValue(error); }",
+          "  try { performOperation(); } catch (error) { if (isExpected(error)) recover(); }",
+          "  try { performOperation(); } catch (error) { log(error); return fallback; }",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["quality"],
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).findings, []);
+  });
+});
+
+test("no-empty-catch treats explicit empty statements as no-op handlers", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/EmptyStatements.ts",
+        content: [
+          "try { performOperation(); } catch (error) { ; }",
+          "try { performOperation(); } catch (error) { ; ; }",
+        ].join("\n"),
+      }],
+      categories: ["quality"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "no-empty-catch", line: 1 },
+        { ruleId: "no-empty-catch", line: 2 },
+      ],
+    );
+  });
+});
+
+test("no-empty-catch obeys category filtering and preserves source finding order", async () => {
+  await withServer(async (baseUrl) => {
+    const payload = {
+      files: [{
+        path: "src/OrderedFindings.ts",
+        content: [
+          "try { performOperation(); } catch { }",
+          "console.log('existing rule');",
+          "try { performOperation(); } catch { /* ignored */ }",
+        ].join("\n"),
+      }],
+      categories: ["quality"],
+    };
+    const response = await postAnalysis(baseUrl, payload);
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "no-empty-catch", line: 1 },
+        { ruleId: "no-console-log", line: 2 },
+        { ruleId: "no-empty-catch", line: 3 },
+      ],
+    );
+
+    const filteredResponse = await postAnalysis(baseUrl, {
+      ...payload,
+      categories: ["functional"],
+    });
+    assert.deepEqual((await filteredResponse.json()).findings, []);
+  });
+});
+
+test("no-empty-catch respects finding-limit truncation", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/TruncatedCatch.ts",
+        content: "try { run(); } catch {} \ntry { runAgain(); } catch {}",
+      }],
+      categories: ["quality"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.analysisStatus, "truncated");
+    assert.equal(result.truncationReason, "finding_limit");
+    assert.equal(result.summary.totalIssues, 1);
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [{ ruleId: "no-empty-catch", line: 1 }],
+    );
+  }, { maxFindings: 1, maxAnalysisWork: 10_000 });
+});
+
+test("no-empty-catch truncates inside catch statement inspection at the work budget", async () => {
+  const filePath = "src/BudgetedCatch.ts";
+  const content = "try {} catch { ; ; ; }";
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    true,
+    ts.LanguageVariant.Standard,
+    content,
+  );
+  let scannedTokens = 0;
+  while (scanner.scan() !== ts.SyntaxKind.EndOfFileToken) scannedTokens += 1;
+
+  const sourceFile = ts.createSourceFile(
+    filePath,
+    content,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  let astNodesThroughCatch = 0;
+  let reachedCatchClause = false;
+  let catchStatementCount = 0;
+  function countThroughCatchClause(node: ts.Node): void {
+    if (reachedCatchClause) return;
+    astNodesThroughCatch += 1;
+    if (ts.isCatchClause(node)) {
+      reachedCatchClause = true;
+      catchStatementCount = node.block.statements.length;
+      return;
+    }
+    ts.forEachChild(node, countThroughCatchClause);
+  }
+  countThroughCatchClause(sourceFile);
+  assert.equal(reachedCatchClause, true);
+  assert.equal(catchStatementCount, 3);
+
+  const workUnitsBeforeCatchInspection = scannedTokens + astNodesThroughCatch;
+  const catchStatementsAllowedByBudget = 2;
+
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: filePath,
+        content,
+      }],
+      categories: ["quality"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.analysisStatus, "truncated");
+    assert.equal(result.truncationReason, "work_budget");
+    assert.equal(result.summary.totalIssues, 0);
+    assert.deepEqual(result.findings, []);
+  }, {
+    maxFindings: 100,
+    maxAnalysisWork: workUnitsBeforeCatchInspection + catchStatementsAllowedByBudget,
   });
 });
 

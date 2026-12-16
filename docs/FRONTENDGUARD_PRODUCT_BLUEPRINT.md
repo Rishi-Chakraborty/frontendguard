@@ -3,7 +3,7 @@
 > **Document purpose:** Preserve the product vision, architecture decisions, technology choices, implementation history, current state, and future roadmap in one maintained reference.
 >
 > **Status:** Living document<br>
-> **Last updated:** 15 December 2026<br>
+> **Last updated:** 16 December 2026<br>
 > **Current implementation stage:** Phase 3 — Static Analysis Engine Expansion<br>
 > **Current working branch (expected):** `feature/analysis-engine_v1.0.0`
 
@@ -283,27 +283,28 @@ Connect the frontend, Java API, and Node.js analysis engine so a user can submit
 
 ### 6.3 Current implemented static-analysis rules
 
-| Rule ID | What it detects | Category | Introduced |
-|---|---|---|---|
-| `no-console-log` | `console.log` usage | Code quality | Phase 2 |
-| `no-debugger` | `debugger` statements | Code quality | Phase 2 |
-| `no-eval` | Direct and selected global `eval` usage | Security | Phase 2 |
-| `img-alt` | JSX intrinsic image elements without an explicit `alt` attribute or a spread that could supply one | Accessibility | Phase 2 |
-| `target-blank-rel` | JSX links with a statically known `_blank` target and a statically known unsafe or absent `rel` value | Security | Phase 2 |
-| `react-dangerously-set-inner-html` | JSX use of `dangerouslySetInnerHTML` | Security | Phase 2 |
-| `react-list-key` | JSX roots returned directly by common `.map()` callbacks without an explicit `key` or a spread that could supply one | Functional | Phase 3.1 |
-| `react-event-handler-shape` | Direct calls passed to common JSX event-handler attributes | Functional | Phase 3.1 |
-| `react-state-mutation` | Direct state mutation followed by its matching setter call in the same lexical/control-flow path | Functional | Phase 3.2 |
-| `react-effect-deps` | Component parameter/local references omitted from a literal `useEffect` dependency array, with nested lexical locals excluded | Functional | Phase 3.2 |
-| `react-hooks-location` | Recognized Hook calls outside custom Hooks/components or inside conditional control flow; component returns include JSX, `null`, and `React.createElement` | Functional | Phase 3.2 |
+| Rule ID | What it detects | Category | Severity | Introduced |
+|---|---|---|---|---|
+| `no-console-log` | `console.log` usage | Code quality (`quality`) | Low | Phase 2 |
+| `no-debugger` | `debugger` statements | Code quality (`quality`) | Medium | Phase 2 |
+| `no-eval` | Direct and selected global `eval` usage | Security | Critical | Phase 2 |
+| `img-alt` | JSX intrinsic image elements without an explicit `alt` attribute or a spread that could supply one | Accessibility | Medium | Phase 2 |
+| `target-blank-rel` | JSX links with a statically known `_blank` target and a statically known unsafe or absent `rel` value | Security | Medium | Phase 2 |
+| `react-dangerously-set-inner-html` | JSX use of `dangerouslySetInnerHTML` | Security | High | Phase 2 |
+| `react-list-key` | JSX roots returned directly by common `.map()` callbacks without an explicit `key` or a spread that could supply one | Functional | Medium | Phase 3.1 |
+| `react-event-handler-shape` | Direct calls passed to common JSX event-handler attributes | Functional | Medium | Phase 3.1 |
+| `no-empty-catch` | Catch blocks with no meaningful statements; empty statements alone count as empty | Code quality (`quality`) | Low | Phase 3.1 follow-up |
+| `react-state-mutation` | Direct state mutation followed by its matching setter call in the same lexical/control-flow path | Functional | High | Phase 3.2 |
+| `react-effect-deps` | Component parameter/local references omitted from a literal `useEffect` dependency array, with nested lexical locals excluded | Functional | Medium | Phase 3.2 |
+| `react-hooks-location` | Recognized Hook calls outside custom Hooks/components or inside conditional control flow; component returns include JSX, `null`, and `React.createElement` | Functional | High | Phase 3.2 |
 
 These are syntax/AST-oriented checks, not complete semantic or exploitability analyses. Known limitations are documented in the Phase 3 audit section.
 
 ### 6.4 Parser behavior
 
 - Uses the TypeScript Compiler API to parse JavaScript/TypeScript source into syntax trees.
-- Supports the relevant JavaScript and TypeScript file extensions accepted by request validation.
-- Uses JSX parsing for `.jsx` and `.tsx`.
+- Supports `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, and `.cts` source files.
+- Uses JSX parsing for `.jsx` and `.tsx`; JSX in `.js` or `.ts` is not enabled by the current extension-specific parser setup.
 - Uses AST traversal rather than executing source code.
 - Findings include a file path and 1-based line number.
 - The current finding structure does not include a column number.
@@ -446,20 +447,34 @@ Planned work:
 - [x] Add focused positive and negative React-rule tests and retain regression coverage for the existing six rules.
 - [x] Verify `.jsx` and `.tsx` React parsing cases, including reported line numbers.
 - [x] Record the existing malformed-source behavior: TypeScript parser recovery may still produce findings; syntax diagnostics are not surfaced.
-- [ ] Add `no-empty-catch` as a new rule.
-- [ ] Test empty, comments-only, and whitespace-only catch blocks.
-- [ ] Test that nonempty catch blocks are not reported.
-- [ ] Add multiple-catch and catch-rule line-number tests.
-- [ ] Extend the supported-extension matrix to explicitly cover `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, and `.cts`.
+- [x] Add `no-empty-catch` as an AST-based rule.
+- [x] Test empty, comments-only, and whitespace-only catch blocks.
+- [x] Test that nonempty catch blocks are not reported.
+- [x] Add multiple-catch and catch-rule line-number tests.
+- [x] Extend catch-rule coverage across `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, and `.cts`.
 - [ ] Investigate shadowing, aliases, spreads, and dynamic attributes without attempting to solve every limitation in this prompt.
 
-Initial rule:
+Implemented rule:
 - ID: `no-empty-catch`
-- Category: `code-quality`
+- Category: Code quality (existing API category: `quality`)
 - Severity: `low`
-- Purpose: detect catch clauses whose blocks contain no executable statements.
+- Purpose: report `CatchClause` blocks containing no meaningful statements. Comments and whitespace do not count as statements; explicit empty statements (`;`) are no-ops and do not make a handler meaningful.
 
-**Next planned task:** Implement `no-empty-catch` with focused tests. It is not implemented yet; do not mark it complete until its code, tests, and diff have been verified.
+Verification for this follow-up:
+- `analysis-engine`: `npm run build` passed.
+- `analysis-engine`: `npm test` passed with 45 tests.
+- Repository root: `git diff --check` passed.
+
+Changed files:
+- `analysis-engine/src/analysis/analyzer.ts`
+- `analysis-engine/tests/analyze.test.ts`
+- `docs/FRONTENDGUARD_PRODUCT_BLUEPRINT.md`
+
+Known limitations:
+- Any non-empty statement other than an explicit `EmptyStatement` suppresses the finding; the rule does not determine whether the code actually handles the error.
+- JSX parsing remains enabled only for `.jsx` and `.tsx`; extension support was not changed by this rule.
+
+**Next planned task:** Evaluate the narrow `no-obvious-unreachable-code` candidate from the rule backlog; it remains unimplemented.
 
 #### Phase 3.2 — React functional correctness
 
@@ -552,8 +567,8 @@ Use `[x]` only for work implemented and verified; `[ ]` means planned or not yet
 
 | Status | Candidate rule | Category | Priority / notes |
 |---|---|---|---|
-| [ ] | `no-empty-catch` | Code quality | Low complexity and high confidence; next planned rule |
-| [ ] | `no-obvious-unreachable-code` | Code quality | Obvious cases first; avoid broad control-flow claims |
+| [x] | `no-empty-catch` | Code quality (`quality`) | Low-severity AST rule; explicit empty statements are treated as no-op handlers |
+| [ ] | `no-obvious-unreachable-code` | Code quality | Next candidate; obvious cases first and avoid broad control-flow claims |
 | [x] | `react-list-key` | Functional | Implemented for common JSX returned directly from `.map()` callbacks; spreads are treated as unknown |
 | [x] | `react-event-handler-shape` | Functional | Implemented for direct calls on supported JSX event attributes; heuristic |
 | [ ] | `jsx-button-name` | Accessibility | Heuristic; needs careful accessible-name cases |
@@ -817,6 +832,7 @@ This section should be updated at the end of every major prompt.
 | Finding/work-budget truncation | [x] Implemented |
 | Partial-analysis UI | [x] Implemented |
 | Phase 3.1 React-aware rules (`react-list-key`, `react-event-handler-shape`) | [x] Implemented and verified |
+| Phase 3.1 follow-up rule (`no-empty-catch`) | [x] Implemented and verified |
 | Phase 3.2 React functional rules (`react-state-mutation`, `react-effect-deps`, `react-hooks-location`) | [x] Implemented and verified |
 | Phase 3.2.1 React analysis correctness hardening | [x] Implemented and verified |
 | Persistent database | [ ] Not implemented |
@@ -831,13 +847,13 @@ This section should be updated at the end of every major prompt.
 
 ### 11.1 Immediate next task
 
-Planned: implement `no-empty-catch` with focused positive and negative tests.
+Planned: evaluate `no-obvious-unreachable-code` as the next narrow Phase 3 rule. It is not implemented.
 
-- [ ] Implement empty-catch detection and focused positive/negative tests.
-- [ ] Verify comments-only, whitespace-only, and nonempty catch blocks.
-- [ ] Verify line locations and multiple catch clauses.
+- [ ] Define reliable syntactic cases and false-positive boundaries.
+- [ ] Add focused positive and negative tests before implementing.
+- [ ] Preserve category filtering, finding/work limits, and existing API behavior.
 - [ ] Run the analysis-engine build and complete test suite.
-- [ ] Inspect the diff and confirm no API or existing-rule behavior changes.
+- [ ] Inspect the diff and update this blueprint only after verification.
 
 ---
 

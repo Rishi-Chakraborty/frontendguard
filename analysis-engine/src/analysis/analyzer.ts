@@ -40,6 +40,16 @@ const ruleDefinitions = {
     category: "quality",
     suggestedFix: "Remove the debugger statement before shipping this code.",
   },
+  "no-empty-catch": {
+    ruleId: "no-empty-catch",
+    title: "Empty catch block",
+    description:
+      "A catch block without meaningful statements silently discards errors and can hide failures.",
+    severity: "low",
+    category: "quality",
+    suggestedFix:
+      "Handle the error or rethrow it instead of silently ignoring it.",
+  },
   "no-eval": {
     ruleId: "no-eval",
     title: "Dynamic code evaluation",
@@ -1298,6 +1308,17 @@ function reportFinding(
   });
 }
 
+function hasMeaningfulCatchStatements(
+  node: ts.CatchClause,
+  state: AnalysisState,
+): boolean | undefined {
+  for (const statement of node.block.statements) {
+    if (!consumeAnalysisWork(state)) return undefined;
+    if (!ts.isEmptyStatement(statement)) return true;
+  }
+  return false;
+}
+
 function analyzeFile(
   file: SourceFileInput,
   selectedCategories: ReadonlySet<AnalysisCategory>,
@@ -1341,6 +1362,23 @@ function analyzeFile(
     if (ts.isDebuggerStatement(node)) {
       reportFinding(state, "no-debugger", sourceFile, node, file.path, selectedCategories);
     }
+
+    if (ts.isCatchClause(node) && selectedCategories.has("quality")) {
+      const hasMeaningfulStatements = hasMeaningfulCatchStatements(node, state);
+      if (hasMeaningfulStatements === undefined) return;
+      if (!hasMeaningfulStatements) {
+        reportFinding(
+          state,
+          "no-empty-catch",
+          sourceFile,
+          node.block,
+          file.path,
+          selectedCategories,
+        );
+      }
+    }
+
+    if (state.truncationReason !== null) return;
 
     if (ts.isCallExpression(node) && isUnsafeEval(node.expression)) {
       reportFinding(state, "no-eval", sourceFile, node, file.path, selectedCategories);
