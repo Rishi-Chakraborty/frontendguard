@@ -160,6 +160,896 @@ test("POST /analyze scans multiple files and filters by selected categories", as
   });
 });
 
+test("react-list-key reports JSX roots returned by map callbacks", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/Lists.tsx",
+        content: [
+          "const first = users.map(user => (",
+          "  <div>{user.name}</div>",
+          "));",
+          "const second = products.map(product => <ProductCard product={product} />);",
+          "users.map(user => {",
+          "  return <UserCard user={user} />;",
+          "});",
+          "items.map(item => item.visible ? <li>{item.name}</li> : null);",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "react-list-key", line: 2 },
+        { ruleId: "react-list-key", line: 4 },
+        { ruleId: "react-list-key", line: 6 },
+        { ruleId: "react-list-key", line: 8 },
+      ],
+    );
+    assert.equal(result.findings[0].title, "Missing React list key");
+    assert.equal(result.findings[0].severity, "medium");
+    assert.match(result.findings[0].suggestedFix, /stable key/);
+  });
+});
+
+test("react-list-key accepts explicit keys on elements and components", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/Keyed.tsx",
+        content: [
+          "users.map(user => <UserCard key={user.id} user={user} />);",
+          "users.map(user => <div key={user.email}>{user.name}</div>);",
+          "users.map(user => <React.Fragment key={user.id}><span>{user.name}</span></React.Fragment>);",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(result.findings, []);
+  });
+});
+
+test("React JSX rules treat spread-supplied attributes as unknown", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/SpreadAttributes.tsx",
+        content: [
+          "const rows = items.map(item => <li {...item.props}>{item.name}</li>); items.map(function(item) { return (<li {...(item.props satisfies Props)} />); });",
+          "const image = <img {...(imageProps as ImageProps)} />;",
+          '<a href="/one" target="_blank" {...linkProps}>One</a>;',
+          '<a {...linkProps} href="/two" target="_blank">Two</a>;',
+          '<a {...linkProps} href="/three" target="_blank" rel="noopener">Three</a>;',
+          '<a {...linkProps} href="/four" target="_blank" rel="external">Four</a>;',
+          '<a href="/five" target="_blank" rel={"noopener" as const}>Five</a>;',
+        ].join("\n"),
+      }],
+      categories: ["functional", "accessibility", "security"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [{ ruleId: "target-blank-rel", line: 6 }],
+    );
+  });
+});
+
+test("react-list-key reports shorthand fragments and every root in returned arrays", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/Fragments.tsx",
+        content: [
+          "users.map(user => (<>",
+          "  <span>{user.name}</span>",
+          "</>));",
+          "items.map(item => [<i>{item.a}</i>, <b>{item.b}</b>]);",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { line: number }) => finding.line),
+      [1, 4, 4],
+    );
+  });
+});
+
+test("react-list-key ignores non-JSX map callbacks and ordinary iteration", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/NonReact.tsx",
+        content: [
+          "const names = users.map(user => user.name);",
+          "users.forEach(user => console.log(user));",
+          "users.map(user => renderUser(user));",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).findings, []);
+  });
+});
+
+test("React JSX rules work in JavaScript JSX and TypeScript JSX files", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [
+        {
+          path: "src/List.jsx",
+          content: "users.map(user => <UserCard onClick={save(user)} />);",
+        },
+        {
+          path: "src/List.tsx",
+          content: "users.map((user: User) => <UserCard onClick={save(user)} />);",
+        },
+      ],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; filePath: string }) => ({
+        ruleId: finding.ruleId,
+        filePath: finding.filePath,
+      })),
+      [
+        { ruleId: "react-list-key", filePath: "src/List.jsx" },
+        { ruleId: "react-event-handler-shape", filePath: "src/List.jsx" },
+        { ruleId: "react-list-key", filePath: "src/List.tsx" },
+        { ruleId: "react-event-handler-shape", filePath: "src/List.tsx" },
+      ],
+    );
+  });
+});
+
+test("react-event-handler-shape detects direct calls on common event attributes", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/Handlers.tsx",
+        content: [
+          "<button onClick={saveData()} />;",
+          "<input onChange={(handleChange())} />;",
+          "<form onSubmit={(submitForm() as any)} />;",
+          "<button onBlur={onBlur()} onFocus={onFocus()} />;",
+          "<button onKeyDown={onKeyDown()} onKeyUp={onKeyUp()} />;",
+          "<div onMouseEnter={enter()} onMouseLeave={leave()} />;",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.findings.length, 9);
+    assert.ok(result.findings.every(
+      (finding: { ruleId: string; severity: string }) =>
+        finding.ruleId === "react-event-handler-shape" &&
+        finding.severity === "medium",
+    ));
+    assert.deepEqual(
+      result.findings.map((finding: { line: number }) => finding.line),
+      [1, 2, 3, 4, 4, 5, 5, 6, 6],
+    );
+  });
+});
+
+test("react-event-handler-shape ignores references, callbacks, and non-event calls", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/Handlers.tsx",
+        content: [
+          "<button onClick={saveData} />;",
+          "<button onClick={() => saveData()} />;",
+          "<button onClick={function () { saveData(); }} />;",
+          "<button onClick={() => submitForm(user.id)} />;",
+          "<Widget renderContent={getContent()} />;",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).findings, []);
+  });
+});
+
+test("react-event-handler-shape documents calls that may return callbacks", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/Factory.tsx",
+        content: "<button onClick={createHandler()} />;",
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.findings.length, 1);
+    assert.equal(result.findings[0].ruleId, "react-event-handler-shape");
+    assert.match(result.findings[0].description, /Some functions intentionally return callbacks/);
+  });
+});
+
+test("React rules report their AST locations and obey selected categories", async () => {
+  await withServer(async (baseUrl) => {
+    const payload = {
+      files: [{
+        path: "src/Combined.tsx",
+        content: [
+          "const rows = items.map(item => <button onClick={save(item)}>{item.name}</button>);",
+        ].join("\n"),
+      }],
+      categories: ["functional", "quality"],
+    };
+    const response = await postAnalysis(baseUrl, payload);
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "react-list-key", line: 1 },
+        { ruleId: "react-event-handler-shape", line: 1 },
+      ],
+    );
+
+    const filteredResponse = await postAnalysis(baseUrl, {
+      ...payload,
+      categories: ["quality"],
+    });
+    assert.deepEqual((await filteredResponse.json()).findings, []);
+  });
+});
+
+test("React rules preserve multiple-file reporting and finding-limit truncation", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [
+        { path: "src/First.jsx", content: "items.map(item => <li>{item.name}</li>);" },
+        { path: "src/Second.tsx", content: "<button onClick={save()} />;" },
+      ],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.summary.totalFiles, 2);
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; filePath: string }) => ({
+        ruleId: finding.ruleId,
+        filePath: finding.filePath,
+      })),
+      [
+        { ruleId: "react-list-key", filePath: "src/First.jsx" },
+        { ruleId: "react-event-handler-shape", filePath: "src/Second.tsx" },
+      ],
+    );
+  }, { maxFindings: 1_000, maxAnalysisWork: 1_000_000 });
+
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/Truncated.tsx",
+        content: [
+          "items.map(item => <li>{item.name}</li>);",
+          "<button onClick={save()} />;",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.analysisStatus, "truncated");
+    assert.equal(result.truncationReason, "finding_limit");
+    assert.equal(result.summary.totalIssues, 1);
+    assert.equal(result.findings[0].ruleId, "react-list-key");
+  }, { maxFindings: 1, maxAnalysisWork: 1_000 });
+});
+
+test("React list-key rule follows parser recovery for malformed JSX source", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/Malformed.tsx",
+        content: "items.map(item => <li>{item.name}</li>",
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.analysisStatus, "complete");
+    assert.equal(result.findings.length, 1);
+    assert.equal(result.findings[0].ruleId, "react-list-key");
+  });
+});
+
+test("react-state-mutation matches direct mutations to their useState setter", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/StateMutation.tsx",
+        content: [
+          "import { useState } from 'react';",
+          "export function StateMutation() {",
+          "  const [users, setUsers] = useState([]);",
+          "  const [user, setUser] = useState({ name: 'Alex' });",
+          "  const [items, setItems] = useState([]);",
+          "  function addUser(user) {",
+          "    users.push(user);",
+          "    setUsers(users);",
+          "  }",
+          "  function renameUser() {",
+          "    user.name = 'Sam';",
+          "    setUser(user);",
+          "  }",
+          "  const removeFirst = () => {",
+          "    items.splice(0, 1);",
+          "    setItems(items);",
+          "  };",
+          "  return <div />;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: {
+        ruleId: string;
+        severity: string;
+        line: number;
+      }) => ({
+        ruleId: finding.ruleId,
+        severity: finding.severity,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "react-state-mutation", severity: "high", line: 7 },
+        { ruleId: "react-state-mutation", severity: "high", line: 11 },
+        { ruleId: "react-state-mutation", severity: "high", line: 15 },
+      ],
+    );
+    assert.equal(result.findings[0].category, "functional");
+    assert.match(result.findings[0].suggestedFix, /new array or object/);
+  });
+});
+
+test("react-state-mutation ignores unpaired, immutable, local, and mismatched updates", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/ImmutableState.tsx",
+        content: [
+          "function StateExamples() {",
+          "  const [users, setUsers] = useState([]);",
+          "  const [user, setUser] = useState({ name: 'Alex' });",
+          "  function mutateWithoutSetter() { users.push('A'); }",
+          "  function immutableArray() { setUsers(previous => [...previous, 'A']); }",
+          "  function immutableObject() { setUser(previous => ({ ...previous, name: 'Sam' })); }",
+          "  function mutateLocal() { const values = []; values.push('A'); setUsers(values); }",
+          "  function wrongSetter() { users.push('B'); setUser(users); }",
+          "  function unrelatedStateApi() { const [values, setValues] = service.useState([]); values.push('C'); setValues(values); }",
+          "  return <div />;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).findings, []);
+  });
+});
+
+test("react-state-mutation respects lexical shadows and branch association", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/StateScopes.tsx",
+        content: [
+          "function StateScopes({ first, second }) {",
+          "  const [items, setItems] = useState([]);",
+          "  {",
+          "    const items = [];",
+          "    const setItems = () => {};",
+          "    items.push('both shadowed');",
+          "    setItems(items);",
+          "  }",
+          "  {",
+          "    const items = [];",
+          "    items.push('state shadowed');",
+          "    setItems(items);",
+          "  }",
+          "  {",
+          "    const setItems = () => {};",
+          "    items.push('setter shadowed');",
+          "    setItems(items);",
+          "  }",
+          "  {",
+          "    const items = [];",
+          "    items.push('unrelated local');",
+          "    setItems(items);",
+          "  }",
+          "  if (first) items.push('first branch');",
+          "  if (second) setItems(items);",
+          "  if (first) {",
+          "    items.push('same branch');",
+          "    setItems(items);",
+          "  }",
+          "  return <div />;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [{ ruleId: "react-state-mutation", line: 27 }],
+    );
+  });
+});
+
+test("react-state-mutation reports finding-limit truncation accurately", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/StateLimit.tsx",
+        content: [
+          "function StateLimit() {",
+          "  const [first, setFirst] = useState([]);",
+          "  const [second, setSecond] = useState([]);",
+          "  first.push(1);",
+          "  setFirst(first);",
+          "  second.push(2);",
+          "  setSecond(second);",
+          "  return <div />;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.analysisStatus, "truncated");
+    assert.equal(result.truncationReason, "finding_limit");
+    assert.equal(result.summary.totalIssues, 1);
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [{ ruleId: "react-state-mutation", line: 4 }],
+    );
+  }, { maxFindings: 1, maxAnalysisWork: 10_000 });
+});
+
+test("react-effect-deps reports omitted component props and state with precise locations", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/EffectDeps.tsx",
+        content: [
+          "const moduleLimit = 5;",
+          "function UserProfile({ userId, locale }) {",
+          "  const [user, setUser] = useState(null);",
+          "  useEffect(() => { fetchUser(userId, locale); }, []);",
+          "  useEffect(() => { fetchUser(userId); }, [userId]);",
+          "  useEffect(() => { const localValue = 1; consume(localValue); }, []);",
+          "  useEffect(() => { consume(moduleLimit); }, []);",
+          "  useEffect(() => { fetchUser(userId); });",
+          "  useEffect(() => { consume(user); }, []);",
+          "  return <div />;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: {
+        ruleId: string;
+        severity: string;
+        line: number;
+      }) => ({
+        ruleId: finding.ruleId,
+        severity: finding.severity,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "react-effect-deps", severity: "medium", line: 4 },
+        { ruleId: "react-effect-deps", severity: "medium", line: 9 },
+      ],
+    );
+    assert.match(result.findings[0].description, /Verify whether the value should be included/);
+  });
+});
+
+test("react-effect-deps ignores shadowed locals, property names, and complete dependencies", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/EffectDepsSafe.tsx",
+        content: [
+          "function UserProfile({ userId }) {",
+          "  useEffect(() => { const userId = getLocalId(); consume(userId); }, []);",
+          "  useEffect(() => { const value = { userId: 1 }; consume(value.userId); }, []);",
+          "  useEffect(() => { fetchUser(userId); }, [userId]);",
+          "  return <div />;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).findings, []);
+  });
+});
+
+test("react-effect-deps keeps nested callback scopes independent", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/NestedEffectScopes.tsx",
+        content: [
+          "function NestedEffectScopes({ userId, token, requestId }) {",
+          "  useEffect(() => {",
+          "    register(() => { const userId = localUser(); consume(userId); });",
+          "    register((token) => consume(token));",
+          "    register(() => { const requestId = localRequest(); consume(requestId); });",
+          "    consume(userId);",
+          "    consume(token);",
+          "  }, []);",
+          "  useEffect(() => {",
+          "    register(() => { const token = localToken(); consume(token); });",
+          "  }, []);",
+          "  useEffect(() => { const localValue = 1; consume(localValue); }, []);",
+          "  return <div />;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [{ ruleId: "react-effect-deps", line: 2 }],
+    );
+  });
+});
+
+test("react-effect-deps treats only empty-dependency useCallback bindings as stable", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/CallbackStability.tsx",
+        content: [
+          "function CallbackStability({ value }) {",
+          "  const stable = useCallback(() => consume('fixed'), []);",
+          "  useEffect(() => stable(), []);",
+          "  const changing = useCallback(() => consume(value), [value]);",
+          "  useEffect(() => changing(), []);",
+          "  useEffect(() => changing(), [changing]);",
+          "  return <div />;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [{ ruleId: "react-effect-deps", line: 5 }],
+    );
+  });
+});
+
+test("react-hooks-location accepts top-level component and custom-hook calls", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/ValidHooks.tsx",
+        content: [
+          "function UserProfile() {",
+          "  const [user] = useState(null);",
+          "  useEffect(() => { console.log('mounted'); }, []);",
+          "  useEffect(() => { const callback = () => 'value'; callback(); }, []);",
+          "  const helper = () => 'value';",
+          "  helper();",
+          "  return <div />;",
+          "}",
+          "function useUser() {",
+          "  const [user] = React.useState(null);",
+          "  return user;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).findings, []);
+  });
+});
+
+test("react-hooks-location reports conditional, loop, callback, and utility calls", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/InvalidHooks.tsx",
+        content: [
+          "function UserProfile({ enabled, users }) {",
+          "  if (enabled) { useEffect(() => {}, []); }",
+          "  for (const user of users) { useRef(user.id); }",
+          "  users.map(user => { useState(user.id); });",
+          "  const conditional = enabled && useMemo(() => 1, []);",
+          "  return <div />;",
+          "}",
+          "function helper() { useCallback(() => {}, []); }",
+          "function CapitalizedUtility() { useState(0); return 0; }",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "react-hooks-location", line: 2 },
+        { ruleId: "react-hooks-location", line: 3 },
+        { ruleId: "react-hooks-location", line: 4 },
+        { ruleId: "react-hooks-location", line: 5 },
+        { ruleId: "react-hooks-location", line: 8 },
+        { ruleId: "react-hooks-location", line: 9 },
+      ],
+    );
+  });
+});
+
+test("react-hooks-location recognizes null and createElement components", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/ComponentReturns.tsx",
+        content: [
+          "function EmptyComponent() {",
+          "  const [value] = useState(null);",
+          "  return null;",
+          "}",
+          "function ElementComponent() {",
+          "  useEffect(() => {}, []);",
+          "  return <section />;",
+          "}",
+          "function CreateElementComponent() {",
+          "  useMemo(() => 1, []);",
+          "  return React.createElement('div');",
+          "}",
+          "function useCustomValue() {",
+          "  useState(0);",
+          "  return 1;",
+          "}",
+          "function ordinaryHelper() {",
+          "  useRef(null);",
+          "  return 1;",
+          "}",
+          "function NestedCallbackComponent() {",
+          "  const callback = () => useId();",
+          "  return <button onClick={callback} />;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "react-hooks-location", line: 18 },
+        { ruleId: "react-hooks-location", line: 22 },
+      ],
+    );
+  });
+});
+
+test("React functional rules handle JavaScript, TypeScript, JSX, and TSX wrappers", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [
+        {
+          path: "src/useJavaScriptState.js",
+          content: [
+            "function useJavaScriptState() {",
+            "  const [items, setItems] = useState([]);",
+            "  items.push('item');",
+            "  setItems(items);",
+            "  return items;",
+            "}",
+          ].join("\n"),
+        },
+        {
+          path: "src/useTypedState.ts",
+          content: [
+            "function useTypedState() {",
+            "  const [items, setItems] = useState([]);",
+            "  (items as Item[]).push('item');",
+            "  setItems(items);",
+            "  return items;",
+            "}",
+          ].join("\n"),
+        },
+        {
+          path: "src/TypedEffect.tsx",
+          content: [
+            "function TypedEffect({ value }: Props) {",
+            "  useEffect((function () { consume(value); }) satisfies EffectCallback, [] as const);",
+            "  return <div />;",
+            "}",
+          ].join("\n"),
+        },
+        {
+          path: "src/JsxEffect.jsx",
+          content: [
+            "function JsxEffect({ value }) {",
+            "  useEffect(() => consume(value), []);",
+            "  return <div />;",
+            "}",
+          ].join("\n"),
+        },
+      ],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(
+      result.findings.map((finding: {
+        ruleId: string;
+        filePath: string;
+        line: number;
+      }) => ({
+        ruleId: finding.ruleId,
+        filePath: finding.filePath,
+        line: finding.line,
+      })),
+      [
+        {
+          ruleId: "react-state-mutation",
+          filePath: "src/useJavaScriptState.js",
+          line: 3,
+        },
+        {
+          ruleId: "react-state-mutation",
+          filePath: "src/useTypedState.ts",
+          line: 3,
+        },
+        {
+          ruleId: "react-effect-deps",
+          filePath: "src/TypedEffect.tsx",
+          line: 2,
+        },
+        {
+          ruleId: "react-effect-deps",
+          filePath: "src/JsxEffect.jsx",
+          line: 2,
+        },
+      ],
+    );
+  });
+});
+
+test("Phase 3.2 rules are filtered out when functional analysis is not selected", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/FilteredFunctional.tsx",
+        content: [
+          "function FilteredFunctional({ value }) {",
+          "  const [items, setItems] = useState([]);",
+          "  function mutate() { items.push(value); setItems(items); }",
+          "  useEffect(() => consume(value), []);",
+          "  if (value) useMemo(() => value, []);",
+          "  return <div />;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["quality"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.analysisStatus, "complete");
+    assert.deepEqual(result.findings, []);
+  });
+});
+
+test("new React rules retain deterministic findings and report finding-limit truncation", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/BoundedReactRules.tsx",
+        content: [
+          "function BoundedReactRules() {",
+          "  const [items, setItems] = useState([]);",
+          "  function mutate() { items.push('item'); setItems(items); }",
+          "  const rows = items.map(item => <li>{item}</li>);",
+          "  return <div>{rows}</div>;",
+          "}",
+        ].join("\n"),
+      }],
+      categories: ["functional"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.analysisStatus, "truncated");
+    assert.equal(result.truncationReason, "finding_limit");
+    assert.equal(result.summary.totalIssues, 1);
+    assert.equal(result.findings[0].ruleId, "react-list-key");
+  }, { maxFindings: 1, maxAnalysisWork: 10_000 });
+});
+
 test("POST /analyze retains the first findings in source order and reports truncation", async () => {
   await withServer(async (baseUrl) => {
     const response = await postAnalysis(baseUrl, {
