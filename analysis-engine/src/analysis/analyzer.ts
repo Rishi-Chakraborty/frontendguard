@@ -446,17 +446,30 @@ function getControlNameState(
 
   const tagName = node.tagName;
   if (!ts.isIdentifier(tagName)) return "unknown";
+  let hasUnknown = false;
   if (tagName.text === "input") {
     const typeAttribute = getAttribute(node.attributes, "type");
     const typeState = getStaticAttributeNameState(typeAttribute, state);
     if (state.truncationReason !== null) return "unknown";
     if (typeState === "unknown") return "unknown";
-    if (getStaticString(typeAttribute)?.trim().toLowerCase() === "hidden") {
+    const inputType = getStaticString(typeAttribute)?.trim().toLowerCase();
+    if (inputType === "hidden") {
       return "named";
+    }
+    const nativeNameAttribute =
+      inputType === "submit" || inputType === "reset" || inputType === "button"
+        ? getAttribute(node.attributes, "value")
+        : inputType === "image"
+          ? getAttribute(node.attributes, "alt")
+          : undefined;
+    if (nativeNameAttribute) {
+      const nativeNameState = getStaticAttributeNameState(nativeNameAttribute, state);
+      if (state.truncationReason !== null) return "unknown";
+      if (nativeNameState === "named") return "named";
+      if (nativeNameState === "unknown") hasUnknown = true;
     }
   }
 
-  let hasUnknown = false;
   for (const name of ["aria-label", "aria-labelledby", "title"]) {
     const attributeState = getStaticAttributeNameState(
       getAttribute(node.attributes, name),

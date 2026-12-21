@@ -276,6 +276,51 @@ test("jsx-control-label reports native unlabelled controls and preserves metadat
   });
 });
 
+test("jsx-control-label recognizes native names for button and image inputs", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/NativeInputNames.tsx",
+        content: [
+          '<input type="submit" value="Send" />',
+          '<input type="reset" value="Clear" />',
+          '<input type="button" value="Open" />',
+          '<input type="image" alt="Search" />',
+          '<input type="submit" value="" />',
+          '<input type="submit" value="   " />',
+          '<input type="reset" value="" />',
+          '<input type="reset" value="   " />',
+          '<input type="button" value="" />',
+          '<input type="button" value="   " />',
+          '<input type="image" alt="" />',
+          '<input type="image" alt="   " />',
+          "<input type=\"submit\" value={submitValue} />",
+          "<input type=\"image\" alt={imageAlt} />",
+          '<label htmlFor="with-label">Continue</label>',
+          '<input id="with-label" type="submit" value="" />',
+          '<input type="reset" value="" aria-label="Reset control" />',
+          '<input type="image" alt="" aria-labelledby="image-label" />',
+        ].join("\n"),
+      }],
+      categories: ["accessibility"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.summary.totalIssues, 8);
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [5, 6, 7, 8, 9, 10, 11, 12].map((line) => ({
+        ruleId: "jsx-control-label",
+        line,
+      })),
+    );
+  });
+});
+
 test("jsx-control-label resolves explicit labels before and after controls", async () => {
   await withServer(async (baseUrl) => {
     const response = await postAnalysis(baseUrl, {
