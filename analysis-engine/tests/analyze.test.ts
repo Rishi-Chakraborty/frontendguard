@@ -76,6 +76,395 @@ test("POST /analyze reports JSX accessibility and security findings with locatio
   });
 });
 
+test("jsx-button-name reports native buttons with no detectable accessible name", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/ButtonNames.tsx",
+        content: [
+          "const Empty = () => <button />;",
+          "const EventOnly = () => <button onClick={handleClick}></button>;",
+          "const IconOnly = () => <button><Icon /></button>;",
+          "const MissingImageAlt = () => <button><img /></button>;",
+          'const EmptyImageAlt = () => <button><img alt=\"\" /></button>;',
+          'const EmptyLabel = () => <button aria-label=\"\" />;',
+          'const WhitespaceLabel = () => <button aria-label={\"   \"} />;',
+        ].join("\n"),
+      }],
+      categories: ["accessibility"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.analysisStatus, "complete");
+    assert.equal(result.truncationReason, null);
+    assert.equal(result.summary.totalIssues, 8);
+    assert.deepEqual(
+      result.findings.map((finding: {
+        ruleId: string;
+        category: string;
+        severity: string;
+        filePath: string;
+        line: number;
+      }) => ({
+        ruleId: finding.ruleId,
+        category: finding.category,
+        severity: finding.severity,
+        filePath: finding.filePath,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "jsx-button-name", category: "accessibility", severity: "medium", filePath: "src/ButtonNames.tsx", line: 1 },
+        { ruleId: "jsx-button-name", category: "accessibility", severity: "medium", filePath: "src/ButtonNames.tsx", line: 2 },
+        { ruleId: "jsx-button-name", category: "accessibility", severity: "medium", filePath: "src/ButtonNames.tsx", line: 3 },
+        { ruleId: "jsx-button-name", category: "accessibility", severity: "medium", filePath: "src/ButtonNames.tsx", line: 4 },
+        { ruleId: "img-alt", category: "accessibility", severity: "medium", filePath: "src/ButtonNames.tsx", line: 4 },
+        { ruleId: "jsx-button-name", category: "accessibility", severity: "medium", filePath: "src/ButtonNames.tsx", line: 5 },
+        { ruleId: "jsx-button-name", category: "accessibility", severity: "medium", filePath: "src/ButtonNames.tsx", line: 6 },
+        { ruleId: "jsx-button-name", category: "accessibility", severity: "medium", filePath: "src/ButtonNames.tsx", line: 7 },
+      ],
+    );
+  });
+});
+
+test("jsx-button-name accepts text, nested text, static naming attributes, and string expressions", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/NamedButtons.jsx",
+        content: [
+          "<button>Save</button>",
+          "<button><span>Submit form</span></button>",
+          '<button aria-label="Close dialog" />',
+          '<button aria-labelledby="close-label" />',
+          '<button title="Close dialog" />',
+          "<button>{'Delete'}</button>",
+          '<button><img alt="Profile photo" /></button>',
+        ].join("\n"),
+      }],
+      categories: ["accessibility"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.summary.totalIssues, 0);
+    assert.deepEqual(result.findings, []);
+  });
+});
+
+test("jsx-button-name handles dynamic children, spreads, and custom components conservatively", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/UncertainButtons.tsx",
+        content: [
+          "<button>{label}</button>",
+          "<button aria-label={label} />",
+          "<button><img alt={photoAlt} /></button>",
+          "<button><img {...imageProps} /></button>",
+          "<button {...props} />",
+          "<Button />",
+          "<IconButton>Delete</IconButton>",
+        ].join("\n"),
+      }],
+      categories: ["accessibility"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.summary.totalIssues, 0);
+    assert.deepEqual(result.findings, []);
+  });
+});
+
+test("jsx-button-name preserves finding counts and locations across multiple buttons", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/MixedButtons.tsx",
+        content: [
+          "<button>Save</button>",
+          "<button />",
+          "<button aria-label=\"Close\" />",
+          "<button><Icon /></button>",
+        ].join("\n"),
+      }, {
+        path: "src/SecondButtonFile.jsx",
+        content: "<button></button>\n<img src=\"logo.svg\" />",
+      }],
+      categories: ["accessibility"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.summary.totalIssues, 4);
+    assert.deepEqual(
+      result.findings.map((finding: {
+        ruleId: string;
+        filePath: string;
+        line: number;
+      }) => ({
+        ruleId: finding.ruleId,
+        filePath: finding.filePath,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "jsx-button-name", filePath: "src/MixedButtons.tsx", line: 2 },
+        { ruleId: "jsx-button-name", filePath: "src/MixedButtons.tsx", line: 4 },
+        { ruleId: "jsx-button-name", filePath: "src/SecondButtonFile.jsx", line: 1 },
+        { ruleId: "img-alt", filePath: "src/SecondButtonFile.jsx", line: 2 },
+      ],
+    );
+  });
+});
+
+test("jsx-control-label reports native unlabelled controls and preserves metadata", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/UnlabelledControls.tsx",
+        content: [
+          "<input />",
+          "<select />",
+          "<textarea />",
+          '<input aria-label="Email" />',
+          '<input aria-label="   " />',
+          '<input aria-labelledby="email-label" />',
+          '<input title="Email address" />',
+          '<input type="hidden" />',
+          "<input type={inputType} />",
+          "<Input />",
+          "<Select />",
+          "<TextArea />",
+          "<form.input />",
+        ].join("\n"),
+      }],
+      categories: ["accessibility"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.analysisStatus, "complete");
+    assert.equal(result.summary.totalIssues, 4);
+    assert.deepEqual(
+      result.findings.map((finding: {
+        ruleId: string;
+        title: string;
+        category: string;
+        severity: string;
+        filePath: string;
+        line: number;
+      }) => ({
+        ruleId: finding.ruleId,
+        title: finding.title,
+        category: finding.category,
+        severity: finding.severity,
+        filePath: finding.filePath,
+        line: finding.line,
+      })),
+      [1, 2, 3, 5].map((line) => ({
+        ruleId: "jsx-control-label",
+        title: "Form control has no detectable accessible label",
+        category: "accessibility",
+        severity: "medium",
+        filePath: "src/UnlabelledControls.tsx",
+        line,
+      })),
+    );
+    assert.match(result.findings[0].description, /accessible naming attribute/);
+    assert.match(result.findings[0].suggestedFix, /<label>/);
+  });
+});
+
+test("jsx-control-label resolves explicit labels before and after controls", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/ExplicitLabels.tsx",
+        content: [
+          '<label htmlFor="first">First name</label>',
+          '<input id="first" />',
+          '<input id="last" />',
+          '<label htmlFor="last">Last name</label>',
+          '<label htmlFor="not-present">Other field</label>',
+          '<input id="duplicate" />',
+          '<div id="duplicate" />',
+          '<label htmlFor="duplicate">Ambiguous label</label>',
+          '<input id="unmatched" />',
+          '<label htmlFor="second">Second field</label>',
+          '<input id="second" />',
+          '<input id="duplicate-without-label" />',
+          '<input id="duplicate-without-label" />',
+        ].join("\n"),
+      }],
+      categories: ["accessibility"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.summary.totalIssues, 3);
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "jsx-control-label", line: 9 },
+        { ruleId: "jsx-control-label", line: 12 },
+        { ruleId: "jsx-control-label", line: 13 },
+      ],
+    );
+  });
+});
+
+test("jsx-control-label accepts meaningful wrapping labels and rejects empty or icon-only labels", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/WrappingLabels.tsx",
+        content: [
+          "<label>Email address <input /></label>",
+          "<label><input /></label>",
+          "<label><Icon /><input /></label>",
+          "<label>{label}<input /></label>",
+          "<label>{'Phone number'}<input /></label>",
+          '<label><img alt="Account name" /><input /></label>',
+          "<label><span {...labelProps} /><input /></label>",
+        ].join("\n"),
+      }],
+      categories: ["accessibility"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.summary.totalIssues, 2);
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "jsx-control-label", line: 2 },
+        { ruleId: "jsx-control-label", line: 3 },
+      ],
+    );
+  });
+});
+
+test("jsx-control-label handles dynamic associations, spreads, and ambiguous inputs conservatively", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/UncertainLabels.tsx",
+        content: [
+          "<input {...props} />",
+          "<select aria-label={label} />",
+          "<textarea id={controlId} />",
+          "<input type={inputType} />",
+          '<input id="dynamic-label" />',
+          '<label htmlFor="dynamic-label">{label}</label>',
+          '<input id="dynamic-id" />',
+          "<label htmlFor={targetId}>Dynamic label target</label>",
+          "<input id={possibleTargetId} />",
+          '<input id="plain-unmatched" />',
+          '<input aria-labelledby="   " />',
+          '<input title="" />',
+          '<input type="text" aria-label="Named" />',
+          '<input aria-labelledby={labelId} />',
+          "<input title={dynamicTitle} />",
+        ].join("\n"),
+      }],
+      categories: ["accessibility"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.summary.totalIssues, 4);
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "jsx-control-label", line: 7 },
+        { ruleId: "jsx-control-label", line: 10 },
+        { ruleId: "jsx-control-label", line: 11 },
+        { ruleId: "jsx-control-label", line: 12 },
+      ],
+    );
+  });
+});
+
+test("jsx-control-label does not let a dynamic htmlFor suppress unrelated controls", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/DynamicLabelTargets.tsx",
+        content: [
+          "<label htmlFor={fieldId}>Field name</label>",
+          '<input id="email" />',
+          '<input id="search" />',
+          "<textarea />",
+        ].join("\n"),
+      }],
+      categories: ["accessibility"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.summary.totalIssues, 3);
+    assert.deepEqual(
+      result.findings.map((finding: {
+        ruleId: string;
+        filePath: string;
+        line: number;
+      }) => ({
+        ruleId: finding.ruleId,
+        filePath: finding.filePath,
+        line: finding.line,
+      })),
+      [2, 3, 4].map((line) => ({
+        ruleId: "jsx-control-label",
+        filePath: "src/DynamicLabelTargets.tsx",
+        line,
+      })),
+    );
+  });
+});
+
+test("jsx-control-label coexists with button and image accessibility rules", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await postAnalysis(baseUrl, {
+      files: [{
+        path: "src/AccessibilityCoexistence.tsx",
+        content: [
+          "<button />",
+          "<input />",
+          '<img src="/logo.svg" />',
+          "<button>Save</button>",
+          '<input aria-label="Search" />',
+        ].join("\n"),
+      }],
+      categories: ["accessibility"],
+    });
+
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.summary.totalIssues, 3);
+    assert.deepEqual(
+      result.findings.map((finding: { ruleId: string; line: number }) => ({
+        ruleId: finding.ruleId,
+        line: finding.line,
+      })),
+      [
+        { ruleId: "jsx-button-name", line: 1 },
+        { ruleId: "jsx-control-label", line: 2 },
+        { ruleId: "img-alt", line: 3 },
+      ],
+    );
+  });
+});
+
 test("POST /analyze detects console.log, debugger, eval, and dangerouslySetInnerHTML", async () => {
   await withServer(async (baseUrl) => {
     const response = await postAnalysis(baseUrl, {

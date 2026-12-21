@@ -3,9 +3,9 @@
 > **Document purpose:** Preserve the product vision, architecture decisions, technology choices, implementation history, current state, and future roadmap in one maintained reference.
 >
 > **Status:** Living document<br>
-> **Last updated:** 16 December 2026<br>
-> **Current implementation stage:** Phase 3 — Static Analysis Engine Expansion<br>
-> **Current working branch (expected):** `feature/analysis-engine_v1.0.0`
+> **Last updated:** 20 December 2026<br>
+> **Current implementation stage:** Phase 3 — Analysis Intelligence<br>
+> **Current working branch (verified for this reconciliation):** `feature/analysis-engine_v1.0.0`
 
 ### Progress checkbox convention
 
@@ -27,9 +27,12 @@ Writing code or discussing a task is not sufficient to mark it complete. Record 
 | Phase 3.1 | React-aware foundation | [x] |
 | Phase 3.2 | React functional correctness | [x] |
 | Phase 3.2.1 | React analysis correctness hardening | [x] |
+| no-empty-catch follow-up | Phase 3 rule correctness and test follow-up | [x] Delivered after 3.2.1 |
 | Phase 3.3 | React accessibility and security | [ ] |
 | Phase 3.4 | Advanced analysis and reliability | [ ] |
-| Phase 4 | Product completion and pre-launch readiness | [ ] |
+| Phase 3B | AI-assisted analysis | [ ] Planned; design can proceed alongside deterministic work |
+| Phase 3 release milestone | Production configuration and public v1.0 readiness | [ ] |
+| Phase 4 | Product evolution | [ ] |
 | Post Phase 4 | Playwright and real-browser testing | [ ] |
 
 ---
@@ -42,7 +45,7 @@ Writing code or discussing a task is not sufficient to mark it complete. Record 
 
 The initial focus is on common bugs, code-quality problems, security risks, accessibility issues, and eventually performance problems in modern frontend applications. A key use case is reviewing frontend code produced with AI coding assistants or through “vibe coding”, where code can look correct while still containing subtle defects or unsafe patterns.
 
-FrontendGuard is intended to grow from a dependable static-analysis MVP into a more capable analysis and prevention platform.
+FrontendGuard is being developed as a **hybrid frontend quality and safety platform**. Deterministic analysis provides the reproducible foundation; a separate, optional AI assistance layer is planned for contextual explanations and remediation guidance. AI complements deterministic analysis and does not replace or silently alter its findings.
 
 ### 1.2 Product objective
 
@@ -51,9 +54,7 @@ The product has two connected objectives:
 1. **Detection:** Find likely issues in submitted frontend source code and explain where they occur.
 2. **Prevention and improvement:** Help developers understand, prioritize, and fix issues before they become defects.
 
-The long-term analysis approach is **hybrid**:
-- Deterministic static analysis for repeatable, explainable checks.
-- AI-assisted analysis and guidance as a later capability, not a replacement for reliable deterministic rules.
+Immediate AI work begins with an audit of the existing Java-to-Node scan workflow and response contracts against explicit stability criteria. If the audit passes, proceed directly to designing the Java-owned AI integration boundary while deterministic analysis continues. If it fails, address only the blocking contract issues before proceeding. This is a stability gate, not an indefinite deferral. AI remains unimplemented until actual code is delivered and verified.
 
 ### 1.3 Intended users
 
@@ -67,6 +68,10 @@ The long-term analysis approach is **hybrid**:
 - Findings should be explainable and actionable.
 - Prefer high-confidence rules over a large number of noisy rules.
 - Never execute submitted source code as part of static analysis.
+- Deterministic results remain available and useful if an AI provider is unavailable.
+- AI output is optional, schema-validated, clearly labelled, and never presented as a deterministic finding.
+- Developers review and approve remediation guidance; the product does not modify source automatically.
+- Source-code privacy, explicit consent, and safe logging are required considerations for any AI capability.
 - Keep the first version simple and locally runnable.
 - Add architectural complexity only when a concrete requirement justifies it.
 - Preserve clear boundaries between the frontend, Java API, and analysis engine.
@@ -112,7 +117,7 @@ The **Project Progress** table at the beginning is the milestone status summary;
 |---|---|---|
 | PostgreSQL | Persistent users, projects, scans, and findings | [ ] **Deferred** to Phase 4 planning |
 | Redis | Caching, job coordination, or other justified performance needs | [ ] **Deferred**; use only when required |
-| AI model integration | Deeper explanations, contextual review, and remediation assistance | [ ] Planned future capability |
+| AI integration through the Java API | Optional contextual explanations and remediation guidance, isolated from deterministic Node rules | [ ] Planned in Phase 3; no provider or AI path is implemented |
 | TypeScript `Program` / `TypeChecker` | Type-aware and symbol-aware static analysis rules | [ ] Phase 3 candidate |
 | Background processing | Longer-running scans if real product needs justify it | [ ] Future design decision |
 
@@ -123,7 +128,7 @@ Do not add a technology merely because it is common in production architectures.
 - [ ] **Deferred:** Docker and Kubernetes; no current deployment requirement justifies them.
 - [ ] **Deferred:** Kafka and RabbitMQ; synchronous scans are sufficient for the current workflow.
 - [ ] **Deferred:** Premature microservices and a general-purpose plugin framework.
-- [ ] **Deferred:** AI calls in the deterministic scan path.
+- [ ] **Deferred:** AI calls from the Node.js deterministic analyzer; AI assistance must use a separate Java-owned boundary.
 - [ ] **Deferred:** Runtime execution of submitted frontend code; source remains analysis-only.
 - [ ] **Deferred:** Cross-file/project-wide analysis until a concrete rule requires it.
 
@@ -155,6 +160,8 @@ Frontend displays scan results
 **Important architectural rule:** The frontend communicates with the Java API. It does not call the Node.js analysis engine directly.
 
 The Java API is the public application boundary. The Node.js service is responsible for deterministic source analysis.
+
+**Planned AI boundary (not implemented):** Optional AI assistance will be orchestrated through a separate Java API integration boundary. It will not be added to the Node.js rule execution path or be required to complete a deterministic scan. The provider, request/response contract, user-consent interaction, and source-context scope remain design work.
 
 ### 4.2 Repository layout
 
@@ -203,6 +210,13 @@ The exact internal file layout may evolve as the analysis engine is refactored. 
 - Produces structured findings and summary information.
 - Enforces analysis-work and finding limits.
 - Does not execute submitted source code.
+
+**Planned AI assistance**
+- The Java API will own any future provider integration and validate provider output against explicit schemas.
+- AI explanations or remediation suggestions will be separate, clearly labelled assistance; deterministic findings and scan status remain authoritative and intact if AI is unavailable.
+- Source may be sent to a provider only under explicit product consent and documented privacy/usage controls. Provider payloads, retention, and logging behavior must be reviewed before implementation.
+- The AI integration must not modify submitted source or apply fixes automatically.
+- None of these AI capabilities is implemented today.
 
 ---
 
@@ -293,7 +307,7 @@ Connect the frontend, Java API, and Node.js analysis engine so a user can submit
 | `react-dangerously-set-inner-html` | JSX use of `dangerouslySetInnerHTML` | Security | High | Phase 2 |
 | `react-list-key` | JSX roots returned directly by common `.map()` callbacks without an explicit `key` or a spread that could supply one | Functional | Medium | Phase 3.1 |
 | `react-event-handler-shape` | Direct calls passed to common JSX event-handler attributes | Functional | Medium | Phase 3.1 |
-| `no-empty-catch` | Catch blocks with no meaningful statements; empty statements alone count as empty | Code quality (`quality`) | Low | Phase 3.1 follow-up |
+| `no-empty-catch` | Catch blocks with no meaningful statements; empty statements alone count as empty | Code quality (`quality`) | Low | Phase 3 follow-up after 3.2.1 |
 | `react-state-mutation` | Direct state mutation followed by its matching setter call in the same lexical/control-flow path | Functional | High | Phase 3.2 |
 | `react-effect-deps` | Component parameter/local references omitted from a literal `useEffect` dependency array, with nested lexical locals excluded | Functional | Medium | Phase 3.2 |
 | `react-hooks-location` | Recognized Hook calls outside custom Hooks/components or inside conditional control flow; component returns include JSX, `null`, and `React.createElement` | Functional | High | Phase 3.2 |
@@ -340,7 +354,7 @@ The frontend preserves this status and displays a warning when results are parti
 - Scan history is in-memory/session-level and is not persisted in a database.
 - There is no user authentication or multi-user account system.
 - There is no project/repository connection workflow.
-- At the Phase 2 delivery point, functional and performance categories had no implemented rules. Functional rules were subsequently added in Phases 3.1 and 3.2; performance still has no implemented rules. The dashboard continues to disable unsupported categories.
+- At the Phase 2 delivery point, functional and performance categories had no implemented rules. Functional rules were subsequently added in Phases 3.1 and 3.2 and are available through the API, but the dashboard still disables its functional-category control; performance still has no implemented rules.
 - There is no AI-based analysis or automated code remediation.
 - Static analysis is based on syntax and selected AST patterns; it is not yet a complete type-aware or data-flow analysis engine.
 
@@ -364,23 +378,38 @@ Delivery:
 
 ---
 
-## 7. Phase 3 — Static analysis engine expansion
+## 7. Phase 3 — Analysis intelligence
 
 **Status:** [ ] **In progress**
 
 ### 7.1 Objective
 
-Turn the initial set of working rules into a more reliable, maintainable, and useful static-analysis engine.
+Phase 3 has two coordinated workstreams. Deterministic analysis remains the reproducible foundation, while optional AI-assisted explanations and remediation guidance are introduced through a separate Java-owned boundary as soon as the existing scan workflow and response contracts are confirmed stable. These workstreams can progress in parallel.
 
-Phase 3 is about **analysis quality and rule coverage**, not adding AI or infrastructure prematurely.
+**Workstream A — Deterministic analysis**
+- Improve React-aware functional analysis, accessibility and security detection, and performance detection.
+- Expand AST and type-aware analysis only where justified by a concrete rule.
+- Improve parser, resource-limit, and analysis reliability.
+- Reduce false positives through focused tests and regression coverage.
 
-The main goals are:
-1. Improve rule correctness and reduce false positives.
-2. Expand useful code-quality, functional, accessibility, and security checks.
-3. Introduce a small, maintainable rule organization.
-4. Add type-aware analysis only where a rule needs it.
-5. Improve parser, validation, and test coverage.
-6. Keep existing API contracts stable unless a change is justified and deliberately coordinated.
+**Workstream B — AI-assisted analysis**
+- First audit the existing Java-to-Node scan workflow and response contracts against these stability criteria:
+  - Java request validation and normalized analysis requests remain deterministic and compatible.
+  - Java validates required analysis-response fields, submitted file paths, categories, line bounds, severities, totals, and truncation status.
+  - Complete and truncated scans remain distinguishable and cannot become success-shaped partial results.
+  - Timeouts and engine failures preserve stable HTTP/error behavior and do not expose submitted source.
+  - Finding and work budgets remain intact, and source execution remains prohibited.
+- If every stability criterion passes, proceed directly to designing the Java-owned AI integration boundary while Workstream A continues.
+- If one or more criteria fail, fix only the blocking contract issues first, then rerun the stability audit.
+- AI remains unimplemented until the provider boundary and representative functionality are implemented and verified.
+- Establish a separate Java API integration boundary; do not call AI from deterministic Node rule execution.
+- Start with optional contextual explanations for deterministic findings, then evaluate remediation guidance for developer review.
+- Validate AI output against explicit schemas and label it separately from deterministic findings.
+- Evaluate quality with representative, reviewed examples.
+- Preserve deterministic scan results when the provider is unavailable.
+- Define consent, privacy, source handling, and safe logging before sending source context to a provider.
+
+The existing Java scan API, Java-to-Node analysis flow, response validation, and deterministic engine provide the current integration foundation. This does not mean an AI contract or provider integration already exists.
 
 ### 7.2 Phase 3 audit — current understanding
 
@@ -415,7 +444,7 @@ Phase 3.1 and Phase 3.2 rules have their specific limitations recorded in their 
 
 ### 7.4 Phase 3 delivery plan
 
-Phase 3 is divided into four milestones. Check off individual work only after it has passed its stated tests and acceptance criteria. The current `.map()` and event-handler rules are Phase 3.1 foundation work; the remaining areas below are planned.
+Phase 3 deterministic work is divided into the historical milestones below. The `.map()` and event-handler rules are completed Phase 3.1 foundation work; Phase 3.3 and 3.4 remain planned. AI-assisted analysis is a coordinated, separately bounded workstream and must not enter the Node.js rule path.
 
 #### Phase 3.1 — React-aware foundation (executed)
 
@@ -442,6 +471,8 @@ Known limitations:
 #### Phase 3.1 follow-up — Rule correctness and test foundation
 
 **Purpose:** Establish a dependable baseline before expanding the rule set.
+
+**Historical clarification:** The `no-empty-catch` rule was delivered as a Phase 3 follow-up after the Phase 3.2.1 React analysis correctness hardening work. The follow-up heading is retained below for continuity with the existing implementation record, and this paragraph resolves the historical ordering.
 
 Planned work:
 - [x] Add focused positive and negative React-rule tests and retain regression coverage for the existing six rules.
@@ -553,11 +584,27 @@ Planned candidate work, to be selected based on demonstrated value:
 - [ ] Update rule documentation and tests with each verified change.
 
 Deferred for this phase:
-- [ ] **Deferred:** AI-based rule generation or AI analysis in the deterministic engine.
+- [ ] **Deferred:** AI-based rule generation or AI calls in the deterministic engine. Optional AI assistance is planned only through the separate Java boundary in Workstream B.
 - [ ] **Deferred:** Runtime execution of uploaded source.
 - [ ] **Deferred:** Databases, Redis, queues, and container platforms without a demonstrated requirement.
 - [ ] **Deferred:** Cross-file analysis until a concrete rule needs a bounded project model.
 - [ ] **Deferred:** Broad taint-analysis claims and large batches of low-confidence performance heuristics.
+
+#### Phase 3B — AI-assisted analysis
+
+**Status:** [ ] Planned; boundary design can begin alongside Workstream A
+
+- [ ] Audit the Java-to-Node scan workflow and response contracts against the explicit stability criteria in Section 7.1.
+- [ ] If the audit passes, proceed directly to designing the Java-owned AI integration boundary while deterministic analysis continues.
+- [ ] If the audit fails, address only the blocking contract issues, rerun the audit, and then proceed.
+- [ ] Design a Java-owned, optional AI integration boundary without placing provider calls in Node rule execution.
+- [ ] Define consent and privacy behavior, including what source context may be shared, provider retention expectations, and what must never be logged.
+- [ ] Add schema-validated AI explanation output for deterministic findings, clearly separated and labelled in the product response/presentation.
+- [ ] Preserve scan findings and deterministic availability when AI is disabled, declined, or unavailable.
+- [ ] Evaluate output quality using representative examples and record uncertainty and failure cases.
+- [ ] Add remediation guidance for developer review; do not apply code changes automatically.
+
+No AI provider, AI endpoint, AI output schema, or AI-assisted finding is currently implemented. Any future API contract change must be deliberate, documented, and coordinated across Java and frontend consumers.
 
 ### 7.5 Additional rule backlog
 
@@ -609,83 +656,58 @@ Before merging each major prompt:
 
 ---
 
-## 8. Phase 4 — Product evolution beyond the static-analysis MVP
-
-<badge color="info">Planned — scope not yet finalized</badge>
+## 8. Phase 3 release milestone — Production readiness and public v1.0
 
 **Status:** [ ] Not started
 
-### 8.1 Objective
+This dedicated release milestone follows Phase 3 and precedes Phase 4. It covers the minimum safe and supportable public v1.0 release; Phase 4 features must not unnecessarily delay it.
 
-Evolve FrontendGuard from a local source-submission scanner into a more complete developer product that supports persistent work, richer analysis, and practical remediation.
+- [ ] Define production configuration and secrets management for the frontend, Java API, and analysis engine.
+- [ ] Deploy all three applications with documented trust boundaries.
+- [ ] Restrict public access to the analysis engine and establish secure Java-to-engine service communication.
+- [ ] Finalize production CORS and environment configuration.
+- [ ] Verify health checks, error handling, rate limiting, and resource protection at public boundaries.
+- [ ] Review safe logging, submitted-source privacy, and data retention/deletion decisions.
+- [ ] Define AI consent, privacy, and usage controls if AI assistance is included in the release.
+- [ ] Run and record the required manual public end-to-end scan verification before public v1.0.
+- [ ] Clearly communicate that scan history is currently in-memory and is not persistent across reloads or process restarts.
 
-Phase 4 is intentionally high-level. Its detailed scope should be decided after Phase 3 reveals what the static-analysis engine can reliably support.
+Deployment, production configuration, public service access, rate limiting, and these release checks are not implemented or verified by this documentation update.
 
-### 8.2 Proposed capability areas
-
-#### A. Persistent application data
-
-Potential implementation:
-- [ ] PostgreSQL for users, projects, scan records, findings, and settings.
-- [ ] Replace in-memory/session-only scan history with persisted scan records.
-- [ ] Define data ownership and retention behavior.
-- [ ] Add migrations and repository/service boundaries in the Java API.
-
-Do not introduce Redis unless a demonstrated caching, coordination, or performance requirement exists.
-
-#### B. Projects and repeatable scans
-
-Potential implementation:
-- [ ] Organize scans under projects.
-- [ ] Re-run scans for the same project.
-- [ ] Compare results between scans.
-- [ ] Track newly introduced, resolved, and recurring findings.
-- [ ] Provide useful scan history and project-level summaries.
-
-#### C. Better developer workflow
-
-Potential implementation:
-- [ ] More useful finding details and remediation guidance.
-- [ ] Grouping, filtering, sorting, and prioritization.
-- [ ] Explain why a finding matters and what evidence triggered it.
-- [ ] Support exportable reports.
-- [ ] Consider repository/CI integration only after the core workflow is stable.
-
-#### D. AI-assisted analysis and remediation
-
-Potential implementation:
-- [ ] Use AI to explain findings in context.
-- [ ] Suggest safer code changes or remediation steps.
-- [ ] Review code patterns that deterministic rules cannot confidently classify.
-- [ ] Clearly separate deterministic findings from AI-generated suggestions.
-- [ ] Require user review before applying any code change.
-- [ ] Display uncertainty and avoid presenting AI suggestions as guaranteed fixes.
-
-The deterministic analyzer remains the foundation. AI should add context and assistance rather than silently replace explainable checks.
-
-#### E. Hybrid analysis strategy
-
-Potential long-term model:
-1. Deterministic rules identify concrete patterns.
-2. Type-aware or project-aware analysis handles cases that require semantic context.
-3. AI assists with explanation, prioritization, and carefully bounded suggestions.
-4. The user remains in control of accepting and applying changes.
-
-### 8.3 Possible Phase 4 order
-
-A sensible order to evaluate after Phase 3:
-1. [ ] Finalize product requirements and data model.
-2. [ ] Add PostgreSQL persistence and migrations.
-3. [ ] Add project and persistent scan-history workflows.
-4. [ ] Add scan comparison and useful reporting.
-5. [ ] Add AI-assisted explanation/remediation behind clear boundaries.
-6. [ ] Evaluate CI/repository integrations based on user value.
-
-This is a proposed order, not a claim that these features have already been designed or implemented.
+Manual public end-to-end scan verification is a required v1.0 release gate. Recording the test scenario, environment, observed result, and limitations satisfies this gate; it does not require an automated Playwright suite.
 
 ---
 
-## 9. Intended final product
+## 9. Phase 4 — Product evolution
+
+**Status:** [ ] Not started; scope to be refined after Phase 3 and the v1.0 release milestone
+
+Phase 4 expands the product after public v1.0; these capabilities are not prerequisites for the initial release.
+
+### 9.1 Planned capability areas
+
+#### A. Persistence and project workflows
+
+- [ ] PostgreSQL for users, projects, scans, findings, and settings.
+- [ ] Replace in-memory/session-only scan history with persisted scan records.
+- [ ] Define data ownership and retention behavior.
+- [ ] Add migrations and repository/service boundaries in the Java API.
+- [ ] Organize scans under projects; support repeat scans, comparisons, and regression tracking.
+
+#### B. Deeper analysis and developer workflow
+
+- [ ] Add grouping, filtering, sorting, prioritization, and exportable reports.
+- [ ] Improve finding evidence and remediation guidance.
+- [ ] Add deeper AI-assisted analysis after the Phase 3 optional assistance boundary has been evaluated.
+- [ ] Add authentication and authorization.
+- [ ] Add GitHub and repository integration.
+- [ ] Add CI/CD, monitoring, and scalability capabilities as justified by real usage.
+
+Redis, message queues, Docker, and Kubernetes remain conditional or deferred unless a concrete operational requirement justifies them. PostgreSQL, project persistence, authentication, GitHub integration, and these scalability technologies are not implemented.
+
+---
+
+## 10. Intended final product
 
 The longer-term vision is a developer-facing frontend quality and safety platform.
 
@@ -696,11 +718,11 @@ A developer should be able to:
 4. See categorized findings with file locations, severity, explanations, and evidence.
 5. Understand which findings are definite patterns and which are heuristic suggestions.
 6. Track scans over time and identify regressions.
-7. Get contextual remediation guidance, potentially AI-assisted.
+7. Get contextual, clearly labelled AI-assisted explanations and remediation guidance when enabled.
 8. Review and choose whether to apply suggested fixes.
 9. Use the tool as part of an ongoing development or code-review workflow.
 
-### 9.1 Intended analysis categories
+### 10.1 Intended analysis categories
 
 - Code quality.
 - Security.
@@ -710,7 +732,7 @@ A developer should be able to:
 
 A category should only be advertised as supported when it has implemented rules and tests. A category with no implemented rules should remain clearly marked as planned/coming soon.
 
-### 9.2 What the product should not claim without evidence
+### 10.2 What the product should not claim without evidence
 
 - That every detected issue is exploitable or definitely a bug.
 - That the analyzer understands all JavaScript/TypeScript semantics.
@@ -719,18 +741,18 @@ A category should only be advertised as supported when it has implemented rules 
 - That a scan is complete when resource limits caused truncation.
 - That all categories are fully supported merely because the UI lists them.
 
-### 9.3 Post-Phase 4 — Playwright and real-browser testing
+### 10.3 Post-Phase 4 — Playwright and real-browser testing
 
-Post-Phase 4, evaluate browser-level testing to validate user workflows and rendered behavior beyond unit and integration tests.
+Post-Phase 4, automated browser testing is optional/future work for validating user workflows and rendered behavior beyond unit and integration tests. It is not a prerequisite for the Phase 3 public v1.0 release.
 
 - [ ] Define the critical end-to-end user journeys.
 - [ ] Add deterministic Playwright coverage for scan submission, results, errors, and partial-analysis notices.
 - [ ] Keep browser tests isolated from production data and external services.
 - [ ] Document browser/runtime prerequisites and how to run the suite.
 
-### 9.4 Deployment and production architecture
+### 10.4 Deployment and production architecture
 
-Deployment design is intentionally deferred until product and operational requirements are known. Any deployment must preserve service boundaries, restrict analysis-engine network access, protect submitted source, and define logging, retention, secrets, and failure handling.
+The dedicated Phase 3 release milestone above owns first-release deployment and operations. Post-release deployment evolution must preserve service boundaries, restrict analysis-engine network access, protect submitted source, and define logging, retention, secrets, and failure handling.
 
 - [ ] Document the intended deployment environment and trust boundaries.
 - [ ] Define secure service-to-service networking and configuration.
@@ -738,7 +760,7 @@ Deployment design is intentionally deferred until product and operational requir
 - [ ] Establish production monitoring, backup, recovery, and release procedures.
 - [ ] Evaluate CI/CD and hosting only against agreed product requirements.
 
-### 9.5 Testing strategy
+### 10.5 Testing strategy
 
 - [ ] Unit-test rule behavior with positive, negative, and false-positive regression cases.
 - [ ] Test malformed input, validation boundaries, resource budgets, and truncation deterministically.
@@ -748,9 +770,9 @@ Deployment design is intentionally deferred until product and operational requir
 
 ---
 
-## 10. Engineering and collaboration workflow
+## 11. Engineering and collaboration workflow
 
-### 10.1 Branching approach
+### 11.1 Branching approach
 
 Use a feature branch for each meaningful implementation increment. The established branch names include:
 
@@ -760,7 +782,7 @@ Use a feature branch for each meaningful implementation increment. The establish
 
 Use the repository's current branch and remote state as the source of truth before starting a new increment.
 
-### 10.2 Coding-agent workflow
+### 11.2 Coding-agent workflow
 
 For each major prompt:
 1. Start from the latest intended base branch.
@@ -774,7 +796,7 @@ For each major prompt:
 9. Update the blueprint at the end of every major implementation prompt.
 10. Review the diff and agent report, fix issues, and only then commit, push, or open a PR when requested and appropriate.
 
-### 10.3 Windows development environment
+### 11.3 Windows development environment
 
 The project is developed on Windows 11. Prefer PowerShell commands in instructions.
 
@@ -786,7 +808,7 @@ C:\Users\KIIT\OneDrive\Documents\PROJECTS\Forntend Guard\frontendguard
 
 Use the checked-in Maven Wrapper (`mvnw.cmd`) rather than assuming a globally installed Maven executable.
 
-### 10.4 General verification commands
+### 11.4 General verification commands
 
 Run commands from the relevant project directory.
 
@@ -818,7 +840,7 @@ Verification is part of the task acceptance criteria. Record the exact commands 
 
 ---
 
-## 11. Current implementation status
+## 12. Current implementation status
 
 This section should be updated at the end of every major prompt.
 
@@ -832,23 +854,28 @@ This section should be updated at the end of every major prompt.
 | Finding/work-budget truncation | [x] Implemented |
 | Partial-analysis UI | [x] Implemented |
 | Phase 3.1 React-aware rules (`react-list-key`, `react-event-handler-shape`) | [x] Implemented and verified |
-| Phase 3.1 follow-up rule (`no-empty-catch`) | [x] Implemented and verified |
+| Phase 3 follow-up rule (`no-empty-catch`, delivered after 3.2.1) | [x] Implemented and verified |
 | Phase 3.2 React functional rules (`react-state-mutation`, `react-effect-deps`, `react-hooks-location`) | [x] Implemented and verified |
 | Phase 3.2.1 React analysis correctness hardening | [x] Implemented and verified |
+| Java-owned AI assistance boundary | [ ] Planned; not implemented |
+| Phase 3 accessibility/security and advanced analysis expansion | [ ] In progress |
+| Phase 3 production/public-v1 release milestone | [ ] Not started |
 | Persistent database | [ ] Not implemented |
 | Authentication | [ ] Not implemented |
 | Project management | [ ] Not implemented |
 | Type-aware analysis | [ ] Not implemented |
 | Rule registry refactor | [ ] Not implemented / under consideration |
 | Remaining Phase 3 rule expansion | [ ] **In progress** |
-| AI-assisted analysis | [ ] Not implemented |
+| AI-assisted contextual explanations and remediation guidance | [ ] Planned; not implemented |
 | Automated remediation | [ ] Not implemented |
 | CI/repository integration | [ ] Not implemented |
 
-### 11.1 Immediate next task
+### 12.1 Immediate next task
 
-Planned: evaluate `no-obvious-unreachable-code` as the next narrow Phase 3 rule. It is not implemented.
+Immediate AI work: audit the existing Java-to-Node scan workflow and response contracts against the explicit stability criteria in Section 7.1. If it passes, proceed directly to designing the separate Java-owned AI boundary while continuing deterministic Phase 3 analysis; if it fails, address only the blocking contract issues and rerun the audit. The next narrow deterministic candidate remains `no-obvious-unreachable-code`; it is not implemented.
 
+- [ ] Confirm Java/Node scan workflow and response contracts as the stable baseline for optional assistance.
+- [ ] Define source-context consent, provider privacy, safe logging, schema validation, and graceful provider failure before implementation.
 - [ ] Define reliable syntactic cases and false-positive boundaries.
 - [ ] Add focused positive and negative tests before implementing.
 - [ ] Preserve category filtering, finding/work limits, and existing API behavior.
@@ -857,7 +884,7 @@ Planned: evaluate `no-obvious-unreachable-code` as the next narrow Phase 3 rule.
 
 ---
 
-## 12. Decision log
+## 13. Decision log
 
 | Decision | Rationale |
 |---|---|
@@ -866,7 +893,7 @@ Planned: evaluate `no-obvious-unreachable-code` as the next narrow Phase 3 rule.
 | Use Node.js + TypeScript for static analysis | Leverage the TypeScript parser and AST for JavaScript/TypeScript source |
 | Frontend calls Java, not Node directly | Maintain a clear public API boundary |
 | Start with deterministic static analysis | Repeatable, testable, explainable findings |
-| Use a hybrid long-term analysis approach | Combine deterministic checks with later contextual assistance |
+| Develop a hybrid analysis product | Keep deterministic checks reproducible and add optional, clearly labelled AI assistance through a separate Java-owned boundary |
 | Do not execute submitted source code | Keep scanning static and avoid running untrusted user code |
 | Keep Phase 2 scan history in memory for now | Avoid premature persistence/infrastructure |
 | Defer PostgreSQL and Redis | Add infrastructure when product requirements justify it |
@@ -874,11 +901,11 @@ Planned: evaluate `no-obvious-unreachable-code` as the next narrow Phase 3 rule.
 | Prefer fewer high-confidence rules | Reduce noisy findings and build user trust |
 | Introduce a small rule registry only when useful | Improve maintainability without overengineering |
 | Add type-aware analysis for rules that need it | Avoid paying the complexity cost for simple syntax rules |
-| Keep AI outside the deterministic scan path initially | Preserve predictable results and isolate AI uncertainty |
+| Keep AI outside the Node.js deterministic scan path | Preserve predictable findings and isolate AI uncertainty; provider failure must not block deterministic scans |
 
 ---
 
-## 13. How to maintain this document
+## 14. How to maintain this document
 
 This file is the product-level source of truth. Update it whenever a major implementation decision or phase milestone changes.
 
@@ -897,7 +924,7 @@ For detailed implementation notes, keep focused documents in `docs/` and link th
 
 ---
 
-## 14. Final product acceptance checklist
+## 15. Final product acceptance checklist
 
 These are product-level acceptance goals, not claims about the current MVP. Check an item only when its scope has been defined, implementation is complete, and relevant verification has passed.
 

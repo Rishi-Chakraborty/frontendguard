@@ -69,6 +69,26 @@ const ruleDefinitions = {
     suggestedFix:
       "Add descriptive alt text, or use alt=\"\" when the image is purely decorative.",
   },
+  "jsx-button-name": {
+    ruleId: "jsx-button-name",
+    title: "Button has no detectable accessible name",
+    description:
+      "The native button has no detectable text, accessible label, labelled-by reference, or title.",
+    severity: "medium",
+    category: "accessibility",
+    suggestedFix:
+      "Provide meaningful text content or a non-empty aria-label, aria-labelledby, or title attribute.",
+  },
+  "jsx-control-label": {
+    ruleId: "jsx-control-label",
+    title: "Form control has no detectable accessible label",
+    description:
+      "The native form control has no detectable text label or accessible naming attribute.",
+    severity: "medium",
+    category: "accessibility",
+    suggestedFix:
+      "Associate the control with a meaningful <label> or provide a non-empty aria-label, aria-labelledby, or title attribute.",
+  },
   "target-blank-rel": {
     ruleId: "target-blank-rel",
     title: "New-tab link is missing a safe rel value",
@@ -203,6 +223,274 @@ function getAttribute(
     (property): property is ts.JsxAttribute =>
       ts.isJsxAttribute(property) && property.name.getText() === name,
   );
+}
+
+type ButtonNameState = "named" | "unnamed" | "unknown";
+
+function getStaticAttributeNameState(
+  attribute: ts.JsxAttribute | undefined,
+  state: AnalysisState,
+): ButtonNameState {
+  if (!consumeAnalysisWork(state)) return "unknown";
+  if (!attribute) return "unnamed";
+  if (!attribute.initializer) return "unnamed";
+  if (ts.isStringLiteral(attribute.initializer)) {
+    return attribute.initializer.text.trim().length > 0 ? "named" : "unnamed";
+  }
+  if (!ts.isJsxExpression(attribute.initializer) || !attribute.initializer.expression) {
+    return "unnamed";
+  }
+  const expression = unwrapExpression(attribute.initializer.expression);
+  if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) {
+    return expression.text.trim().length > 0 ? "named" : "unnamed";
+  }
+  return "unknown";
+}
+
+function getJsxChildrenNameState(
+  children: readonly ts.JsxChild[],
+  state: AnalysisState,
+  unknownTakesPrecedence = false,
+): ButtonNameState {
+  let hasUnknown = false;
+  let hasNamed = false;
+  for (const child of children) {
+    if (!consumeAnalysisWork(state)) return "unknown";
+    if (ts.isJsxText(child)) {
+      if (child.text.trim().length > 0) {
+        if (!unknownTakesPrecedence) return "named";
+        hasNamed = true;
+      }
+      continue;
+    }
+    if (ts.isJsxExpression(child)) {
+      if (!child.expression) continue;
+      const expression = unwrapExpression(child.expression);
+      if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) {
+        if (expression.text.trim().length > 0) {
+          if (!unknownTakesPrecedence) return "named";
+          hasNamed = true;
+        }
+        continue;
+      }
+      hasUnknown = true;
+      continue;
+    }
+    if (ts.isJsxSelfClosingElement(child)) {
+      if (
+        unknownTakesPrecedence &&
+        child.attributes.properties.some(ts.isJsxSpreadAttribute)
+      ) {
+        hasUnknown = true;
+      }
+      if (
+        ts.isIdentifier(child.tagName) &&
+        child.tagName.text === "img"
+      ) {
+        if (child.attributes.properties.some(ts.isJsxSpreadAttribute)) {
+          hasUnknown = true;
+          continue;
+        }
+        const altState = getStaticAttributeNameState(
+          getAttribute(child.attributes, "alt"),
+          state,
+        );
+        if (state.truncationReason !== null) return "unknown";
+        if (altState === "named") {
+          if (!unknownTakesPrecedence) return "named";
+          hasNamed = true;
+        }
+        if (altState === "unknown") hasUnknown = true;
+      }
+      continue;
+    }
+    if (ts.isJsxElement(child) || ts.isJsxFragment(child)) {
+      if (
+        unknownTakesPrecedence &&
+        ts.isJsxElement(child) &&
+        child.openingElement.attributes.properties.some(ts.isJsxSpreadAttribute)
+      ) {
+        hasUnknown = true;
+      }
+      const nestedState = getJsxChildrenNameState(
+        child.children,
+        state,
+        unknownTakesPrecedence,
+      );
+      if (nestedState === "named") {
+        if (!unknownTakesPrecedence) return "named";
+        hasNamed = true;
+      }
+      if (nestedState === "unknown") hasUnknown = true;
+      continue;
+    }
+  }
+  if (unknownTakesPrecedence && hasUnknown) return "unknown";
+  if (hasNamed) return "named";
+  return hasUnknown ? "unknown" : "unnamed";
+}
+
+function getButtonNameState(
+  node: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
+  state: AnalysisState,
+): ButtonNameState {
+  if (node.attributes.properties.some(ts.isJsxSpreadAttribute)) return "unknown";
+
+  let hasUnknownAttribute = false;
+  for (const name of ["aria-label", "aria-labelledby", "title"]) {
+    const attributeState = getStaticAttributeNameState(getAttribute(node.attributes, name), state);
+    if (state.truncationReason !== null) return "unknown";
+    if (attributeState === "named") return "named";
+    if (attributeState === "unknown") hasUnknownAttribute = true;
+  }
+
+  const children =
+    ts.isJsxOpeningElement(node) && ts.isJsxElement(node.parent)
+      ? node.parent.children
+      : [];
+  const childrenState = getJsxChildrenNameState(children, state);
+  if (childrenState === "named") return "named";
+  if (childrenState === "unknown" || hasUnknownAttribute) return "unknown";
+  return "unnamed";
+}
+
+interface ControlLabelIndex {
+  readonly idCounts: ReadonlyMap<string, number>;
+  readonly labelsByFor: ReadonlyMap<string, ButtonNameState>;
+  readonly wrappingLabels: ReadonlyMap<ts.JsxElement, ButtonNameState>;
+}
+
+function buildControlLabelIndex(
+  sourceFile: ts.SourceFile,
+  state: AnalysisState,
+): ControlLabelIndex | undefined {
+  const idCounts = new Map<string, number>();
+  const labelsByFor = new Map<string, ButtonNameState>();
+  const wrappingLabels = new Map<ts.JsxElement, ButtonNameState>();
+
+  function visit(node: ts.Node): void {
+    if (state.truncationReason !== null || !consumeAnalysisWork(state)) return;
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const idAttribute = getAttribute(node.attributes, "id");
+      const id = getStaticString(idAttribute);
+      if (id !== undefined && id.length > 0) {
+        idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
+      }
+
+      if (ts.isIdentifier(node.tagName) && node.tagName.text === "label") {
+        const labelElement =
+          ts.isJsxOpeningElement(node) && ts.isJsxElement(node.parent)
+            ? node.parent
+            : undefined;
+        const labelState = labelElement
+          ? getJsxChildrenNameState(labelElement.children, state, true)
+          : "unnamed";
+        if (state.truncationReason !== null) return;
+        if (labelElement) wrappingLabels.set(labelElement, labelState);
+
+        const htmlFor = getAttribute(node.attributes, "htmlFor");
+        if (htmlFor?.initializer) {
+          const targetId = getStaticString(htmlFor);
+          if (targetId !== undefined && targetId.length > 0) {
+            const previousState = labelsByFor.get(targetId);
+            labelsByFor.set(
+              targetId,
+              previousState === "named" || labelState === "named"
+                ? "named"
+                : previousState === "unknown" || labelState === "unknown"
+                  ? "unknown"
+                  : "unnamed",
+            );
+          }
+        }
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+  if (state.truncationReason !== null) return undefined;
+  return { idCounts, labelsByFor, wrappingLabels };
+}
+
+function getWrappingLabelNameState(
+  node: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
+  labelIndex: ControlLabelIndex,
+  state: AnalysisState,
+): ButtonNameState {
+  let hasUnknown = false;
+  let current: ts.Node | undefined = node.parent;
+  while (current) {
+    if (!consumeAnalysisWork(state)) return "unknown";
+    if (
+      ts.isJsxElement(current) &&
+      ts.isIdentifier(current.openingElement.tagName) &&
+      current.openingElement.tagName.text === "label"
+    ) {
+      const labelState = labelIndex.wrappingLabels.get(current) ?? "unnamed";
+      if (labelState === "named") return "named";
+      if (labelState === "unknown") hasUnknown = true;
+    }
+    current = current.parent;
+  }
+  return hasUnknown ? "unknown" : "unnamed";
+}
+
+function getControlNameState(
+  node: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
+  labelIndex: ControlLabelIndex,
+  state: AnalysisState,
+): ButtonNameState {
+  if (node.attributes.properties.some(ts.isJsxSpreadAttribute)) return "unknown";
+
+  const tagName = node.tagName;
+  if (!ts.isIdentifier(tagName)) return "unknown";
+  if (tagName.text === "input") {
+    const typeAttribute = getAttribute(node.attributes, "type");
+    const typeState = getStaticAttributeNameState(typeAttribute, state);
+    if (state.truncationReason !== null) return "unknown";
+    if (typeState === "unknown") return "unknown";
+    if (getStaticString(typeAttribute)?.trim().toLowerCase() === "hidden") {
+      return "named";
+    }
+  }
+
+  let hasUnknown = false;
+  for (const name of ["aria-label", "aria-labelledby", "title"]) {
+    const attributeState = getStaticAttributeNameState(
+      getAttribute(node.attributes, name),
+      state,
+    );
+    if (state.truncationReason !== null) return "unknown";
+    if (attributeState === "named") return "named";
+    if (attributeState === "unknown") hasUnknown = true;
+  }
+
+  const idAttribute = getAttribute(node.attributes, "id");
+  const idState = getStaticAttributeNameState(idAttribute, state);
+  if (state.truncationReason !== null) return "unknown";
+  const id = getStaticString(idAttribute);
+  if (idState === "unknown") hasUnknown = true;
+
+  const wrappingLabelState = getWrappingLabelNameState(node, labelIndex, state);
+  if (state.truncationReason !== null) return "unknown";
+  if (wrappingLabelState === "named") return "named";
+  if (wrappingLabelState === "unknown") hasUnknown = true;
+
+  if (id !== undefined && id.length > 0) {
+    const explicitLabelState = labelIndex.labelsByFor.get(id);
+    if (explicitLabelState === "named" || explicitLabelState === "unknown") {
+      if ((labelIndex.idCounts.get(id) ?? 0) > 1) {
+        hasUnknown = true;
+      } else {
+        if (explicitLabelState === "named") return "named";
+        if (explicitLabelState === "unknown") hasUnknown = true;
+      }
+    }
+  }
+
+  return hasUnknown ? "unknown" : "unnamed";
 }
 
 function getJsxRoots(expression: ts.Expression): JsxRoot[] {
@@ -1347,6 +1635,11 @@ function analyzeFile(
     true,
     getScriptKind(file.path),
   );
+  const controlLabelIndex = selectedCategories.has("accessibility")
+    ? buildControlLabelIndex(sourceFile, state)
+    : undefined;
+  if (state.truncationReason !== null) return;
+
   function visit(node: ts.Node) {
     if (state.truncationReason !== null) return;
     if (state.workUnits >= state.limits.maxAnalysisWork) {
@@ -1444,6 +1737,48 @@ function analyzeFile(
       }
 
       const tagName = node.tagName;
+      if (
+        ts.isIdentifier(tagName) &&
+        tagName.text === "button" &&
+        selectedCategories.has("accessibility")
+      ) {
+        const nameState = getButtonNameState(node, state);
+        if (state.truncationReason !== null) return;
+        if (nameState === "unnamed") {
+          reportFinding(
+            state,
+            "jsx-button-name",
+            sourceFile,
+            node,
+            file.path,
+            selectedCategories,
+          );
+        }
+      }
+
+      if (state.truncationReason !== null) return;
+
+      if (
+        controlLabelIndex &&
+        ts.isIdentifier(tagName) &&
+        ["input", "select", "textarea"].includes(tagName.text)
+      ) {
+        const nameState = getControlNameState(node, controlLabelIndex, state);
+        if (state.truncationReason !== null) return;
+        if (nameState === "unnamed") {
+          reportFinding(
+            state,
+            "jsx-control-label",
+            sourceFile,
+            node,
+            file.path,
+            selectedCategories,
+          );
+        }
+      }
+
+      if (state.truncationReason !== null) return;
+
       if (ts.isIdentifier(tagName) && tagName.text === "img") {
         const hasSpread = node.attributes.properties.some(ts.isJsxSpreadAttribute);
         if (!getAttribute(node.attributes, "alt") && !hasSpread) {

@@ -1,24 +1,30 @@
 # FrontendGuard
 
-FrontendGuard analyzes submitted JavaScript and TypeScript source for selected
-frontend quality issues. The React app sends scans to the Java API, which
+FrontendGuard is a hybrid frontend quality and safety platform in development.
+Today it performs deterministic static analysis of submitted JavaScript and
+TypeScript source. The React app sends scans only to the Java API, which
 validates and forwards them to an independent Node.js AST analysis engine.
-Submitted source is parsed, never executed. Scan history is kept in browser
-memory only and is lost on reload.
+Submitted source is parsed, never executed. Optional AI-assisted explanations
+and remediation guidance are planned as a separate Java-owned layer; no AI
+integration exists today. Completed scan history is held in browser memory and
+is lost on reload.
 
 ## Architecture and technology
 
 - **Frontend:** React, TypeScript, Vite, Tailwind CSS
 - **Core API:** Java 21, Spring Boot 3.5.16, Maven
 - **Analysis engine:** Node.js, TypeScript, Express
+- **Planned AI assistance:** Optional Java API integration; not implemented
 - **Planned persistence:** PostgreSQL
-- **Future coordination/cache:** Redis, when asynchronous scan processing
-  requires it
+- **Conditional infrastructure:** Redis, queues, Docker, and Kubernetes only
+  if a concrete requirement justifies them
 
 The React app calls only the Java API. The Java API is the central backend and
-calls the analysis engine over synchronous HTTP. PostgreSQL and Redis are
-deferred. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the contract and
-data flow.
+calls the deterministic analysis engine over synchronous HTTP. AI, PostgreSQL,
+deployment, authentication, and project persistence are not implemented.
+Redis and other infrastructure are conditional, not current requirements. See
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the current contract and the
+planned AI boundary.
 
 ## Prerequisites
 
@@ -127,11 +133,26 @@ Requests must contain 1–20 unique, relative JavaScript/TypeScript source paths
 at least one supported category, non-empty files no larger than 1 MiB each,
 and no more than 5 MiB of source content combined. The Java API also rejects
 HTTP request bodies over 5 MiB before JSON binding, including chunked requests.
-Current deterministic rules report `console.log`,
-`debugger`, and unsafe `eval()` calls; images missing `alt`; new-tab links
-missing `noopener`/`noreferrer`; and JSX `dangerouslySetInnerHTML`. Functional
-and performance categories are marked as coming soon in the frontend and are
-not selectable because they do not yet have detection rules.
+The Java API accepts `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, and
+`.cts`; the current upload UI exposes `.js`, `.jsx`, `.ts`, and `.tsx`.
+JSX parsing is enabled only for `.jsx` and `.tsx`; JSX in `.js` or `.ts` is not
+enabled by the current parser setup.
+
+The deterministic engine currently implements these 12 rules:
+
+- **Code quality:** `no-console-log`, `no-debugger`, `no-empty-catch`
+- **Security:** `no-eval`, `target-blank-rel`,
+  `react-dangerously-set-inner-html`
+- **Accessibility:** `img-alt`
+- **Functional:** `react-list-key`, `react-event-handler-shape`,
+  `react-state-mutation`, `react-effect-deps`, `react-hooks-location`
+
+The frontend currently enables code quality, accessibility, and security.
+Functional rules are implemented and available to API callers, but their
+dashboard category control remains disabled. Performance is accepted by the
+API but has no implemented detection and remains unsupported. Findings are
+syntax/AST-oriented and have documented false-positive and false-negative
+limitations; see the [product blueprint](docs/FRONTENDGUARD_PRODUCT_BLUEPRINT.md).
 
 The engine retains the first findings in submitted-file order and AST preorder.
 `MAX_ANALYSIS_WORK` counts lexical tokens and AST nodes. If `MAX_FINDINGS` or
@@ -169,6 +190,7 @@ analysis engine tests use Node's built-in test runner.
 
 ## Project documentation
 
+- [Product blueprint and current implementation inventory](docs/FRONTENDGUARD_PRODUCT_BLUEPRINT.md)
 - [Project vision](docs/PROJECT_VISION.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Architecture](docs/ARCHITECTURE.md)
