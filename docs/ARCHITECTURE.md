@@ -11,10 +11,11 @@ history in application memory until a reload.
 
 ### Java core API
 
-`backend/java-api/` is a single Spring Boot application using Java 21. It is
-the intended owner of application business logic and, as functionality is
-added, project management, scan orchestration and lifecycle, findings, reports,
-and future authentication and authorization.
+`backend/java-api/` is a single Spring Boot application using Java 21. It owns
+the current public scan endpoint, scan validation/orchestration, and
+Java-to-analysis-engine communication. It is the intended owner of future
+application persistence, project management, reports, and authentication and
+authorization.
 
 The Java API owns scan request validation, ID generation, synchronous scan
 orchestration, normalized summaries, error handling, and local-development
@@ -23,12 +24,22 @@ CORS. It has no persistence or scan-history endpoint.
 ### Node.js analysis engine
 
 `analysis-engine/` is an independently runnable Express and TypeScript service.
-It parses JavaScript, JSX, TypeScript, and TSX with the TypeScript compiler API.
-It performs deterministic static checks and never executes submitted source.
+It parses supported JavaScript and TypeScript extensions with the TypeScript
+Compiler API and performs deterministic AST checks. It never executes
+submitted source. JSX parsing is enabled for `.jsx` and `.tsx`; extension
+specific parser setup does not enable JSX in `.js` or `.ts`.
+
+The engine currently implements twelve rules across code-quality,
+accessibility, security, and functional categories. The frontend currently
+enables quality, accessibility, and security; functional rules can be selected
+through the API but the dashboard control remains disabled. Performance is an
+accepted category value but currently has no implemented detection rule.
+Consult the product blueprint for the complete rule inventory, severities, and
+known limitations.
 
 ## Service communication contract
 
-The intended initial request flow is:
+The current scan request flow is:
 
 1. The React app submits selected source files and categories to the Java API.
 2. The Java API validates the request and forwards JSON to the analysis engine.
@@ -83,11 +94,14 @@ configured frontend origin for `/api/**` and does not enable credentials.
 ```
 
 The API accepts `functional`, `quality`, `accessibility`, `security`, and
-`performance`. The frontend marks `functional` and `performance` as coming soon
-and does not submit them because the engine currently has rules only for
-quality, accessibility, and security. A request accepts 1–20 source files, up
-to 1 MiB per file, and 5 MiB of source content total; paths must be unique and
-relative. The complete JSON HTTP body is independently capped at 5 MiB.
+`performance`. The analysis engine currently implements rules for quality,
+accessibility, security, and functional; it has no performance rule. The
+frontend currently enables only quality, accessibility, and security. Thus
+functional rules are available to API callers but not selectable in the
+dashboard, while performance has no current detection. A request accepts 1–20
+source files, up to 1 MiB per file, and 5 MiB of source content total; paths
+must be unique and relative. The complete JSON HTTP body is independently
+capped at 5 MiB.
 
 Analysis budgets lexical tokens and AST nodes up to `MAX_ANALYSIS_WORK` and
 returns up to `MAX_FINDINGS`. Findings are retained deterministically in submitted-file
@@ -143,13 +157,40 @@ reverse proxy can reject/buffer traffic before the filter; configure its
 request-size and buffering limits consistently. Such earlier rejections may
 use container-specific error bodies instead of the API's structured 413.
 
+## Planned AI assistance boundary (not implemented)
+
+AI assistance is an approved product direction, but no provider integration,
+AI endpoint, AI response schema, or AI-generated result exists in the current
+repository.
+
+When introduced, optional AI assistance must be orchestrated through a
+separate Java-owned integration boundary. The React frontend must continue to
+call Java only. The Node.js analysis engine remains deterministic and must not
+call an AI provider. AI must not be required for a scan: provider failure,
+disabled assistance, or declined consent must leave deterministic findings
+and scan status available.
+
+The initial capability should explain deterministic findings in context, with
+remediation suggestions for developer review. The Java API must validate AI
+responses against explicit schemas; AI guidance must be clearly labelled and
+kept distinct from deterministic findings. No source modification or automatic
+fix application is allowed.
+
+Provider selection, API contracts, context minimization, consent UX, retention,
+and logging behavior remain design decisions. Before sending source context to
+any provider, define consent and usage controls, document data handling, and
+ensure source content and credentials are not exposed through logs. Preserve
+existing deterministic scan contracts unless an intentional, documented,
+coordinated API change is required.
+
 ## Data flow and persistence
 
-PostgreSQL is the planned primary database. Once persistence is introduced, it
-is expected to store users, projects, scan records, findings, reports, and scan
-configuration. The Java API should own persistence and schema migrations; the
-analysis engine should return results and remain independent of database
-details. No database driver, schema, or entities are included at this stage.
+PostgreSQL is planned for Phase 4. Once persistence is introduced, it may store
+users, projects, scan records, findings, reports, and scan configuration. The
+Java API should own persistence and schema migrations; the analysis engine
+should return results and remain independent of database details. No database
+driver, schema, or entities are included at this stage. Current scan history is
+held in frontend memory and is lost on reload; there is no persistence.
 
 ## Future asynchronous processing
 
@@ -158,6 +199,21 @@ or throughput later requires background processing, introduce explicit scan
 lifecycle states and a job-coordination strategy. Redis may then support
 coordination or caching. Kafka, RabbitMQ, Redis, and other distributed
 infrastructure are intentionally not part of this foundation.
+
+## Phase 3 release and deployment milestone
+
+The public v1.0 production configuration and deployment work is a dedicated
+milestone after Phase 3 and before Phase 4. It must deploy the frontend, Java
+API, and analysis engine without exposing the analysis engine as a public
+service. Secure Java-to-engine communication, production CORS and environment
+configuration, secrets management, health checks, error handling, rate limits,
+and resource protection must be verified before release.
+
+The release review must also address safe logging, submitted-source privacy,
+retention/deletion, and AI consent and usage controls if AI is included. Verify
+an end-to-end scan against the public deployment and disclose that scan history
+is in-memory until persistence is implemented. No deployment or public
+end-to-end verification is currently implemented.
 
 ## Decisions and trade-offs
 
@@ -172,6 +228,7 @@ infrastructure are intentionally not part of this foundation.
   coordination is deferred until scan workloads justify it.
 - **Bounded synchronous analysis:** request bytes, AST traversal work, and
   finding output are bounded for local development. This does not replace
-  authentication, rate limiting, or deployment-level resource controls.
+  authentication, production rate limiting, or deployment-level resource
+  controls.
 - **PostgreSQL planned, not configured:** persistence is deferred until product
   entities and access patterns are understood.
